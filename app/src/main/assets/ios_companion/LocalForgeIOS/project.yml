@@ -1,0 +1,31 @@
+name: LocalForgeIOS
+options:
+  bundleIdPrefix: com.aistudio.localforge
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  LocalForgeIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: .
+        excludes:
+          - project.yml
+    settings:
+      base:
+        SWIFT_VERSION: "5.9"
+        PRODUCT_BUNDLE_IDENTIFIER: com.aistudio.localforge.ios
+        MARKETING_VERSION: "7.0"
+        CURRENT_PROJECT_VERSION: "7"
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: LocalForge
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: "LocalForge listens for offline BFSK acoustic packets from nearby Android/iOS nodes."
+        NSMotionUsageDescription: "LocalForge couples real device motion and magnetic field readings into its harmonic cortex."
+        UIFileSharingEnabled: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight

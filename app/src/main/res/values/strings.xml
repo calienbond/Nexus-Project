@@ -1,0 +1,95 @@
+<resources>
+    <string name="app_name">Nexus Project</string>
+
+    <!-- Navigation -->
+    <string name="nav_chat">Router</string>
+    <string name="nav_forge">Forge</string>
+    <string name="nav_engrams">Engrams</string>
+    <string name="nav_models">Vault</string>
+    <string name="mirror_mode_toggle">Toggle focused Mirror companion view</string>
+    <string name="mirror_placeholder">Talk plainly… no fluff needed</string>
+
+    <!-- Roles -->
+    <string name="role_auto">Auto</string>
+    <string name="role_main">Main</string>
+    <string name="role_coder">Coder</string>
+    <string name="role_reasoning">Reasoning</string>
+    <string name="role_pipeline">Reason → Code</string>
+    <string name="role_custom">Custom</string>
+
+    <!-- Chat Screen -->
+    <string name="chat_title">Multi-GGUF Router</string>
+    <string name="chat_placeholder">Ask anything, or use @coder, @reason, @main…</string>
+    <string name="chat_send">Send message</string>
+    <string name="chat_stop">Stop generation</string>
+    <string name="chat_clear">New session</string>
+    <string name="chat_empty_title">Local Multi-Model Studio</string>
+    <string name="chat_empty_subtitle">Load local .gguf files into Main, Coder, and Reasoning slots. Route tasks automatically or chain Reason → Code locally on your device.</string>
+    <string name="chat_no_model_title">No GGUF Loaded Yet</string>
+    <string name="chat_no_model_body">Import a .gguf file from device storage or download an open-weight model in the GGUF Vault tab to run real on-device inference.</string>
+    <string name="chat_go_to_vault">Open GGUF Vault</string>
+    <string name="chat_copy_code">Copy</string>
+    <string name="chat_send_to_forge">Send to Forge</string>
+    <string name="chat_thinking_trace">Reasoning trace</string>
+
+    <!-- Models Vault Screen -->
+    <string name="vault_title">GGUF Vault</string>
+    <string name="vault_import_gguf">Import .gguf</string>
+    <string name="vault_download_catalog">Download Models</string>
+    <string name="vault_custom_url">From URL</string>
+    <string name="vault_active_slots">Specialist Slots</string>
+    <string name="vault_installed_models">Local GGUF Library</string>
+    <string name="vault_empty_library">No local .gguf files yet</string>
+    <string name="vault_empty_library_hint">Tap Import .gguf to pick models from device storage, or Download Models to fetch open-weight Qwen, SmolLM, and DeepSeek GGUFs.</string>
+    <string name="vault_unload_engine">Unload RAM</string>
+    <string name="vault_load_now">Load</string>
+    <string name="vault_loaded_badge">HOT IN RAM</string>
+    <string name="vault_configure">Configure</string>
+    <string name="vault_delete">Remove</string>
+
+    <!-- App Forge Screen -->
+    <string name="forge_title">App Forge</string>
+    <string name="forge_new_project">New App</string>
+    <string name="forge_run_preview">Live Run</string>
+    <string name="forge_export_zip">Export ZIP</string>
+    <string name="forge_share_zip">Share ZIP</string>
+    <string name="forge_ai_prompt_hint">Describe an app or feature to code with your GGUF models…</string>
+    <string name="forge_apply_files">Apply to Workspace</string>
+    <string name="forge_files_tab">Files</string>
+    <string name="forge_editor_tab">Editor</string>
+    <string name="forge_ai_tab">AI Coder</string>
+    <string name="forge_preview_tab">Preview</string>
+    <string name="forge_save_file">Save</string>
+    <string name="forge_new_file">New File</string>
+    <string name="forge_fork_self">Fork LocalForge (Self-Source)</string>
+    <string name="forge_fork_self_subtitle">Unpack this app’s full Kotlin source + ARCHITECTURE_MAP.md for local GGUF self-editing</string>
+    <string name="forge_apk_note">Android projects include full Gradle scripts and a GitHub Actions workflow (.github/workflows/build-apk.yml) to build a ready-to-install APK cleanly after exporting the ZIP.</string>
+
+    <!-- Product Export, Versions & Paste/Copy Actions -->
+    <string name="export_sheet_title">Export &amp; Restore Product</string>
+    <string name="export_sheet_subtitle">Includes all messages, modified GGUF configs, engrams, App Forge workspaces, and saved version iterations.</string>
+    <string name="export_product_zip">Export .zip</string>
+    <string name="share_product_zip">Share .zip</string>
+    <string name="copy_backup_json">Copy JSON</string>
+    <string name="copy_transcript_md">Copy Transcript</string>
+    <string name="restore_product_file">Restore File</string>
+    <string name="paste_restore_json">Paste Backup</string>
+    <string name="action_paste">Paste</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_copy_transcript">Copy transcript</string>
+    <string name="action_paste_url">Paste URL</string>
+    <string name="action_paste_prompt">Paste prompt</string>
+    <string name="action_copy_output">Copy output</string>
+    <string name="vault_export_product">Export / Restore Product &amp; Versions</string>
+    <string name="save_iteration">Save Version</string>
+    <string name="cd_export_product">Export or restore full LocalForge product bundle and version iterations</string>
+
+    <!-- Accessibility Content Descriptions -->
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_delete">Delete item</string>
+    <string name="cd_settings">Model configuration</string>
+    <string name="cd_theme_toggle">Toggle dark or light theme</string>
+    <string name="cd_forge_banner">LocalForge multi-core neural architecture banner</string>
+    <string name="wallpaper_description">LocalForge reactive quasicrystal, inverse cymatics, water-pool touch ripples, and live sensor coupling.</string>
+</resources>

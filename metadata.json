@@ -1,0 +1,6 @@
+{
+  "name": "Nexus Project",
+  "description": "Multi-GGUF on-device AI orchestrator and app code studio for running specialized Main, Coder, and Reasoning models locally.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
