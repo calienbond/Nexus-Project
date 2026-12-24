@@ -18,6 +18,17 @@ Nexus is designed as a distributed learning system with a bounded feedback loop:
 
 This is *recursive adaptation of context and runtime behavior*, not recursive self-training of model weights. The distinction matters: memories and tuning state can evolve across turns while model parameters remain unchanged.
 
+### What already adapts in the app
+
+The current app updates its local state through ordinary use:
+
+- After a valid exchange, it can evolve a contextual engram from the user's prompt and the model's reply; unusable or empty replies are excluded.
+- Recalled engrams gain salience, allowing repeatedly useful context to become easier to retrieve.
+- The self-tuning profile can respond to measured generation speed and available RAM, adjusting runtime settings such as context and output budgets.
+- 👍/👎 feedback changes the app's local tuning and inference posture for later turns.
+
+These are real in-app feedback loops, not just a roadmap. They adapt saved context and inference behavior; they do not automatically modify model weights, replace the installed APK, or edit the source code without an explicit user-driven build and install.
+
 ## From personal devices to community substrate
 
 The network can grow incrementally: one offline-capable phone is useful on its own; a library, school, or neighborhood hub can add a shared local network; multiple hubs can exchange selected resources when an internet route is available. Local Wi-Fi can connect nearby devices, while mesh messaging can help move information across intermittent links. Neither feature magically creates an internet uplink, and each community decides what it shares and how it is maintained.
@@ -44,9 +55,9 @@ Opt-in inputs
   → optional, user-approved mesh sharing
 ```
 
-For example, a future community learning station could use a **microphone array** to improve speech pickup in a noisy room through beamforming. That would require compatible multi-microphone hardware and deliberate consent; it is not a current Nexus feature. A privacy-preserving implementation should process audio locally where possible, expose recording state clearly, avoid retaining raw audio by default, and never treat ambient capture as permission to monitor people.
+The app already has microphone-based voice input and an acoustic modem that sends short messages as sound between devices. A future community learning station could go further and use a **microphone array** to improve speech pickup in a noisy room through beamforming. Array beamforming is not currently implemented; it would require compatible multi-microphone hardware and deliberate consent. A privacy-preserving implementation should process audio locally where possible, expose recording state clearly, avoid retaining raw audio by default, and never treat ambient capture as permission to monitor people.
 
-The current app already contains pieces of the broader pattern: local model inference, a pre/post recursive turn pipeline, persistent contextual memory, offline math, and nearby-device networking. The microphone-array idea and a multi-node learning fabric remain research and engineering directions, not capabilities to assume are present.
+The current app already contains local model inference, a pre/post recursive turn pipeline, persistent contextual memory, offline math, microphone-based voice and acoustic messaging, and nearby-device networking. A multi-node learning fabric remains a broader direction; individual mesh features have platform and range limits.
 
 ## Principles for building toward it
 

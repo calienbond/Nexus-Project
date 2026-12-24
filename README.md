@@ -5,7 +5,7 @@
 ## What it does
 
 - **Run AI on your device:** load or download compatible open-weight `.gguf` models and run them locally with llama.cpp. Chat can route work to Main, Coder, and Reasoning models, including a Reason → Code workflow.
-- **Carry context across sessions:** the recursive turn pipeline evaluates prompts and responses, saves a context spine, recalls and evolves contextual engrams, and tunes inference settings. This updates memory and runtime settings; it does **not** train or rewrite model weights.
+- **Adapt with use:** valid interactions can evolve persistent engrams, recalling a memory reinforces it, and user feedback plus measured token speed and available RAM can adjust runtime profiles. This updates memory and runtime settings; it does **not** train model weights or silently rewrite the app.
 - **Work with limited connectivity:** use offline math, local notes and memories, and nearby-device mesh features such as UDP discovery and store-and-forward messaging.
 - **Share a local Wi-Fi network:** Android's LocalOnlyHotspot lets nearby devices join a local network when supported by the device.
 - **Build and export:** App Forge provides a local workspace for AI-assisted projects, and the app can export its bundled source for further development.
