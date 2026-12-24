@@ -35,6 +35,7 @@ The debug APK is written to `app/build/outputs/apk/debug/`. The GitHub Actions w
 
 ## Project guides
 
+- [Vision](VISION.md) — a community-owned path toward freer connectivity, computation, and learning.
 - [Architecture map](ARCHITECTURE_MAP.md) — source layout and subsystem descriptions.
 - [Vessel synthesis map](VESSEL_SYNTHESIS_MAP.md) — system topology, platform boundaries, and design principles.
 
