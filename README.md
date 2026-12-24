@@ -1,5 +1,5 @@
 # Nexus Project
-
+built with Google Ai Studio
 **Free Wi-Fi and AI for all to be.** Nexus Project is an Android prototype exploring a community-powered, offline-first learning and AI network. It combines local AI models, persistent learning context, and nearby-device communication in one app.
 
 ## What it does
