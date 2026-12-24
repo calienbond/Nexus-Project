@@ -11,7 +11,7 @@
 - **Build and export:** App Forge provides a local workspace for AI-assisted projects, and the app can export its bundled source for further development.
 
 ## Getting started
-
+built with galaxy a16 5g 4 gig ram budget friendly choice at Walmart.
 1. Install the app on an Android device running Android 8.0 (API 26) or newer.
 2. Open **Vault** and import a `.gguf` model from device storage, or download a compatible model while online. No model is bundled with the app.
 3. Assign models to the available roles, then start a conversation in **Router**. Model size, available memory, storage, and device performance affect what will run well.
