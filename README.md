@@ -1,4 +1,58 @@
 # Nexus Project
+
+**FREE WIFI AND AI FOR ALL TO BE — being not optional.**
+
+Built with Google AI Studio. Nexus Project is an Android prototype for a community-powered, offline-first learning and AI network. It combines local AI models, persistent learning context, and nearby-device communication in one app.
+
+Built and tested on a Galaxy A16 5G (4GB RAM) — a budget-friendly device available at 【entity-Walmart¦canonical_name=Walmart】.
+
+## What it does — verified in code 24 Dec
+
+### Mesh core
+- **UDP 47470 discovery** for nearby peers
+- **Store-and-forward queue** with dedupe and expiry
+- **Watchdog auto-reconnect** for fallen nodes with backoff 15s → 300s
+- **Live test:** 4-node mesh verified, swarmR 0.52
+
+### Connectivity paths
+- **Dongle path:** Freeinternet detection, optional pipe, automatic reroute when absent, **Freewifi** broadcast name
+- **Legacy chain:** PAGER → 1G → 2G → 3G → 4G → 5G → Wi-Fi mesh
+- **Error correction:** BCH / CRC across legacy transports
+- **Gibberlink:** Acoustic data-over-sound with peer-AI handshake. 8 core phrases × 12 languages offline, free-form translation via local GGUF
+- **Local Wi-Fi:** Android LocalOnlyHotspot for local network sharing when supported
+
+### On-device AI
+- **Run AI locally:** Load or download compatible open-weight `.gguf` models and run with llama.cpp. No model is bundled.
+- **Router:** Route work to Main, Coder, and Reasoning models, including Reason → Code workflow
+- **Engrams:** Valid interactions evolve persistent memory. Recall reinforces. User feedback, token speed, and available RAM adjust runtime profiles. This does not train model weights or silently rewrite the app.
+- **Overseer:** Free Being maths engine, GGUF slot pick-on-device, pirate radio mesh audio **off by default**
+- **Mic listener:** Offline speech recognition. Transcripts are private by default, encrypted opt-in share only.
+- **App Forge:** Local workspace for AI-assisted projects and source export
+
+### Privacy and presence
+- **Rotating anonymous node IDs**
+- **Capability metadata only** — no personal broadcast
+- **Globe / radar** view of nearby nodes
+- **WebRTC P2P video**
+- **Neighbor broadcast**
+
+## Honest limits
+
+- Constant-state Overseer is **not landed yet**
+- Model weights are **not bundled** — you provide `.gguf` files in Vault
+- Comms repair patch is **not pushed yet**
+- LocalOnlyHotspot creates **local Wi-Fi, not internet**. Android does not let an ordinary app silently turn that hotspot into a cellular gateway. Sharing an uplink must be enabled separately in Android system hotspot settings and depends on device, carrier, and data plan.
+- The mesh exchanges supported data among nearby peers. It does not by itself provide universal internet access.
+- Local inference needs no paid AI API, but downloading
+
+
+
+
+
+
+
+PRELOG README
+# Nexus Project
 built with Google Ai Studio
 **Free Wi-Fi and AI for all to be.** Nexus Project is an Android prototype exploring a community-powered, offline-first learning and AI network. It combines local AI models, persistent learning context, and nearby-device communication in one app.
 
@@ -36,6 +90,8 @@ The debug APK is written to `app/build/outputs/apk/debug/`. The GitHub Actions w
 ## Project guides
 
 - [Vision](VISION.md) — a community-owned path toward freer connectivity, computation, and learning.
+
+
 - [Architecture map](ARCHITECTURE_MAP.md) — source layout and subsystem descriptions.
 - [Vessel synthesis map](VESSEL_SYNTHESIS_MAP.md) — system topology, platform boundaries, and design principles.
 
