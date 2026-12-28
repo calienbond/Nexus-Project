@@ -76,6 +76,7 @@ import com.example.ui.components.AperiodicCortexBackdrop
 import com.example.ui.components.CommandDeckSheet
 import com.example.ui.components.CommandDeckTab
 import com.example.ui.components.ProductExportSheet
+import com.example.ui.components.TrainingConsentDialog
 import com.example.ui.screens.AppForgeScreen
 import com.example.ui.screens.EngramsScreen
 import com.example.ui.screens.GgufVaultScreen
@@ -117,6 +118,7 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
     val transfers by viewModel.transfers.collectAsStateWithLifecycle()
     val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
     val mirrorMode by viewModel.mirrorMode.collectAsStateWithLifecycle()
+    val freeBeingState by viewModel.freeBeingState.collectAsStateWithLifecycle()
 
     val projects by viewModel.projects.collectAsStateWithLifecycle()
     val selectedProjectId by viewModel.selectedProjectId.collectAsStateWithLifecycle()
@@ -158,6 +160,8 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
     val customEquations by viewModel.customEquations.collectAsStateWithLifecycle()
     val allowExtendedResponses by viewModel.allowExtendedResponses.collectAsStateWithLifecycle()
     val commsState by viewModel.commsState.collectAsStateWithLifecycle()
+    val trainingConsentState by viewModel.trainingConsentState.collectAsStateWithLifecycle()
+    val showTrainingConsentDialog by viewModel.showTrainingConsentDialog.collectAsStateWithLifecycle()
     val ringState by viewModel.ringState.collectAsStateWithLifecycle()
     val acousticModem by viewModel.acousticModem.collectAsStateWithLifecycle()
     val autoContextEnabled by viewModel.autoContextEnabled.collectAsStateWithLifecycle()
@@ -401,6 +405,9 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
 
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     if (mirrorMode) {
+                        androidx.compose.runtime.LaunchedEffect(Unit) {
+                            showCommandDeck = false
+                        }
                         MirrorCompanionScreen(
                             models = models,
                             messages = chatMessages,
@@ -414,6 +421,16 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                                 navigateTopLevel(ROUTE_GGUF_VAULT)
                             },
                             onExitMirrorMode = { viewModel.setMirrorMode(false) },
+                            overseerLinked = freeBeingState.linkToMirrorMode,
+                            overseerStatusSummary = "x*=${String.format(java.util.Locale.US, "%.2f", freeBeingState.lastFreedomScore)} · r=${String.format(java.util.Locale.US, "%.2f", freeBeingState.lastCalien.ratioR)} · #${freeBeingState.currentStep}",
+                            onToggleOverseerLink = viewModel::toggleOverseerMirrorLink,
+                            isLiveTwoWayVoice = voiceState.autoSpeakReplies && voiceState.isListening,
+                            onToggleLiveTwoWayVoice = {
+                                if (!voiceState.autoSpeakReplies) viewModel.toggleVoiceAutoSpeak()
+                                viewModel.toggleVoiceListening()
+                            },
+                            onAttachPhotoUri = viewModel::attachImageFromUri,
+                            onAttachVideoUri = viewModel::attachDocumentFromUri,
                             onNotify = viewModel::notifyMessage
                         )
                     } else {
@@ -453,6 +470,8 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                                     navigateTopLevel(ROUTE_APP_FORGE)
                                 },
                                 onFeedbackMessage = viewModel::submitMessageFeedback,
+                                allowExtendedResponses = allowExtendedResponses,
+                                onToggleExtendedResponses = viewModel::setAllowExtendedResponses,
                                 onNotify = viewModel::notifyMessage
                             )
                         }
@@ -543,6 +562,12 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                                 onImportMmprojUri = viewModel::importMmprojFromUri,
                                 onClearMmproj = viewModel::clearMmprojSlot,
                                 onOpenProductExport = { showExportSheet = true },
+                                onApplyOptimizationProfile = viewModel::applyVaultOptimizationProfile,
+                                discoveredSeedManifests = freeBeingState.discoveredSeedManifests,
+                                chunkTransfer = freeBeingState.chunkTransfer,
+                                onPauseChunkPull = viewModel::pauseChunkPull,
+                                onCancelChunkPull = viewModel::cancelChunkPull,
+                                onQueryNetworkSeeds = viewModel::queryPeerOverseers,
                                 onNotify = viewModel::notifyMessage
                             )
                         }
@@ -625,6 +650,14 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
             onRestoreFromUri = viewModel::restoreProductFromUri,
             onRestoreFromJsonText = viewModel::restoreProductFromJsonText,
             onNotify = viewModel::notifyMessage
+        )
+    }
+
+    if (showTrainingConsentDialog) {
+        TrainingConsentDialog(
+            currentState = trainingConsentState,
+            onAcceptSelection = viewModel::acceptTrainingConsent,
+            onDeclineKeepPrivate = viewModel::declineTrainingConsent
         )
     }
 }

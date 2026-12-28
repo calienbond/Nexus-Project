@@ -52,7 +52,7 @@ class ClosedLoopAndResonanceTest {
                 quantTag = "Q2"
             )
         }
-        assertEquals(SharedBlackboard.MAX_SLOTS, entries.size)
+        assertEquals(20, entries.size)
         assertFalse(entries.last().summary.contains("secret"))
         assertTrue(entries.last().summary.contains("[code]"))
 

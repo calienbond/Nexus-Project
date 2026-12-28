@@ -95,6 +95,13 @@ fun MirrorCompanionScreen(
     onStopGeneration: () -> Unit,
     onOpenVault: () -> Unit,
     onExitMirrorMode: () -> Unit,
+    overseerLinked: Boolean = true,
+    overseerStatusSummary: String = "",
+    onToggleOverseerLink: (Boolean) -> Unit = {},
+    isLiveTwoWayVoice: Boolean = false,
+    onToggleLiveTwoWayVoice: () -> Unit = {},
+    onAttachPhotoUri: (android.net.Uri) -> Unit = {},
+    onAttachVideoUri: (android.net.Uri) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -102,6 +109,21 @@ fun MirrorCompanionScreen(
     var inputText by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val accents = LocalRoleAccents.current
+
+    val mirrorPhotoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia(maxItems = 8)
+    ) { uris ->
+        uris.forEach { onAttachPhotoUri(it) }
+        if (uris.isNotEmpty()) onNotify("Attached ${uris.size} photo(s) to Mirror Mode")
+    }
+    val mirrorVideoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            onAttachVideoUri(uri)
+            onNotify("Attached video to Mirror Mode")
+        }
+    }
 
     BackHandler(onBack = onExitMirrorMode)
 
@@ -175,20 +197,35 @@ fun MirrorCompanionScreen(
             }
         }
 
-        if (engrams.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                engrams.take(5).forEach { engram ->
-                    MetricPill(
-                        text = "${engram.title} · v${engram.evolutionCount}",
-                        accent = accents.reasoning
+        // Optional Constant-State Free Being Overseer Link Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.FilterChip(
+                selected = overseerLinked,
+                onClick = { onToggleOverseerLink(!overseerLinked) },
+                label = {
+                    Text(
+                        if (overseerLinked) "Overseer Linked" else "Link Overseer",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
                     )
-                }
+                },
+                modifier = Modifier.testTag("mirror_overseer_link_chip")
+            )
+            if (overseerLinked && overseerStatusSummary.isNotBlank()) {
+                MetricPill(text = overseerStatusSummary, accent = accents.coder)
+            }
+            engrams.take(4).forEach { engram ->
+                MetricPill(
+                    text = "${engram.title} · v${engram.evolutionCount}",
+                    accent = accents.reasoning
+                )
             }
         }
 
@@ -277,6 +314,51 @@ fun MirrorCompanionScreen(
                     }
                 }
             }
+        }
+
+        // Mirror Media & Live 2-Way Voice Action Strip
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            androidx.compose.material3.FilterChip(
+                selected = false,
+                onClick = {
+                    mirrorPhotoPicker.launch(
+                        androidx.activity.result.PickVisualMediaRequest(
+                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                        )
+                    )
+                },
+                label = { Text("Photo", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mirror_add_photo_button")
+            )
+            androidx.compose.material3.FilterChip(
+                selected = false,
+                onClick = {
+                    mirrorVideoPicker.launch(
+                        androidx.activity.result.PickVisualMediaRequest(
+                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.VideoOnly
+                        )
+                    )
+                },
+                label = { Text("Video", style = MaterialTheme.typography.labelSmall) },
+                modifier = Modifier.testTag("mirror_add_video_button")
+            )
+            androidx.compose.material3.FilterChip(
+                selected = isLiveTwoWayVoice,
+                onClick = onToggleLiveTwoWayVoice,
+                label = {
+                    Text(
+                        if (isLiveTwoWayVoice) "2-Way Voice ON" else "2-Way Voice",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                },
+                modifier = Modifier.testTag("mirror_two_way_voice_toggle")
+            )
         }
 
         // Minimalist Composer

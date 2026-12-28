@@ -151,6 +151,8 @@ fun RouterChatScreen(
     onOpenVault: () -> Unit,
     onSendCodeToForge: (language: String, code: String) -> Unit,
     onFeedbackMessage: (ChatMessageEntity, Boolean) -> Unit = { _, _ -> },
+    allowExtendedResponses: Boolean = false,
+    onToggleExtendedResponses: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -160,9 +162,18 @@ fun RouterChatScreen(
     val accents = LocalRoleAccents.current
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) onAttachImageUri(uri)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        uris.forEach { onAttachImageUri(it) }
+        if (uris.size > 1) onNotify("Attached ${uris.size} photo(s)/video(s)")
+    }
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            onAttachDocumentUri(treeUri)
+            onNotify("Folder connected to chat context (user-selected SAF).")
+        }
     }
 
     val docPickerLauncher = rememberLauncherForActivityResult(
@@ -660,17 +671,32 @@ fun RouterChatScreen(
                             IconButton(
                                 onClick = {
                                     photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                                     )
                                 },
                                 modifier = Modifier.testTag("chat_add_image_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.AddPhotoAlternate,
-                                    contentDescription = "Add image from gallery",
+                                    contentDescription = "Add photos or videos from gallery",
                                     tint = if (attachedImage != null) accents.coder else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+
+                            androidx.compose.material3.FilterChip(
+                                selected = allowExtendedResponses,
+                                onClick = { onToggleExtendedResponses(!allowExtendedResponses) },
+                                label = {
+                                    Text(
+                                        if (allowExtendedResponses) "∞ ON" else "∞ Limit",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("chat_unlimited_toggle_chip")
+                            )
 
                             IconButton(
                                 onClick = {
@@ -682,6 +708,17 @@ fun RouterChatScreen(
                                     imageVector = Icons.Filled.AttachFile,
                                     contentDescription = "Attach text, PDF, or video file",
                                     tint = if (attachedDocument != null) accents.main else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { folderPickerLauncher.launch(null) },
+                                modifier = Modifier.testTag("chat_attach_folder_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.FolderOpen,
+                                    contentDescription = "Select folder for context",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
 

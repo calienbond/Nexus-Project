@@ -41,3 +41,68 @@ object EmergentSpeechDirector {
         return if (allowed) message.trim().take(220) else null
     }
 }
+
+enum class SpeechSource(val label: String) {
+    AI_REPLY("AI Reply"),
+    OVERSEER_EMERGENT("Overseer"),
+    LOCAL_GGUF_EMERGENT("Local GGUF"),
+    SYSTEM_UPDATE("Update")
+}
+
+data class QueuedSpeechItem(
+    val id: String,
+    val source: SpeechSource,
+    val text: String,
+    val createdAtMs: Long,
+    val isEmergentUpdate: Boolean = false
+)
+
+/**
+ * Non-destructive Speech & Emergent Update Queue.
+ * Guarantees emergent Overseer / local-GGUF spoken updates interleave beside queued AI replies
+ * via FIFO QUEUE_ADD semantics — never canceling or flushing pending replies.
+ */
+class EmergentSpeechAndUpdateQueue(private val maxDepth: Int = 64) {
+    private val queue = ArrayDeque<QueuedSpeechItem>()
+    private var seq = 0L
+
+    @Synchronized
+    fun enqueue(
+        source: SpeechSource,
+        text: String,
+        nowMs: Long = System.currentTimeMillis(),
+        isEmergentUpdate: Boolean = (source == SpeechSource.OVERSEER_EMERGENT || source == SpeechSource.LOCAL_GGUF_EMERGENT)
+    ): QueuedSpeechItem? {
+        val clean = text.trim()
+        if (clean.isEmpty()) return null
+        val item = QueuedSpeechItem(
+            id = "spk_${++seq}",
+            source = source,
+            text = clean,
+            createdAtMs = nowMs,
+            isEmergentUpdate = isEmergentUpdate
+        )
+        // Only trim oldest non-AI-reply if extreme backlog; NEVER drop queued AI replies!
+        if (queue.size >= maxDepth) {
+            val dropIdx = queue.indexOfFirst { it.source != SpeechSource.AI_REPLY }
+            if (dropIdx >= 0) queue.removeAt(dropIdx)
+        }
+        queue.addLast(item)
+        return item
+    }
+
+    @Synchronized
+    fun pollNext(): QueuedSpeechItem? = if (queue.isEmpty()) null else queue.removeFirst()
+
+    @Synchronized
+    fun snapshot(): List<QueuedSpeechItem> = queue.toList()
+
+    @Synchronized
+    fun size(): Int = queue.size
+
+    @Synchronized
+    fun clearAll() {
+        queue.clear()
+    }
+}
+

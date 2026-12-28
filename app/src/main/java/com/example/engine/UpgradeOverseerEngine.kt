@@ -205,14 +205,16 @@ object UpgradeOverseerEngine {
                     put("maxTokensExpr", baseline.equations.maxTokensExpr)
                 })
             }
-            File(context.filesDir, STORE_FILE).writeText(o.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), o.toString(), Charsets.UTF_8)
         }
     }
 
     fun loadBaseline(context: Context): StableBaselineSnapshot = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return StableBaselineSnapshot()
-        val o = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return StableBaselineSnapshot()
+        val o = JSONObject(raw)
         val eqO = o.optJSONObject("equations")
         val eq = eqO?.let {
             CustomTuningEquations(

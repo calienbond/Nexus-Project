@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Cameraswitch
@@ -36,7 +37,6 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VideoCall
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -454,7 +454,7 @@ fun P2pVideoCallCard(
                         }
                         IconButton(onClick = onToggleSpeaker, modifier = Modifier.testTag("rtc_speaker_toggle")) {
                             Icon(
-                                Icons.Filled.VolumeUp,
+                                Icons.AutoMirrored.Filled.VolumeUp,
                                 contentDescription = "Toggle speakerphone",
                                 tint = if (rtcState.speakerphoneEnabled) accents.main else MaterialTheme.colorScheme.onSurfaceVariant
                             )

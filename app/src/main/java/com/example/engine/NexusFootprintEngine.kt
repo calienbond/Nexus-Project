@@ -368,14 +368,16 @@ object NexusFootprintEngine {
                 put("timeline", tl)
                 put("lastCounters", co)
             }.toString()
-            File(context.filesDir, STORE_FILE).writeText(json, Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), json, Charsets.UTF_8)
         }
     }
 
     fun load(context: Context): NexusState = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return NexusState()
-        val o = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return NexusState()
+        val o = JSONObject(raw)
         val tlArr = o.optJSONArray("timeline") ?: JSONArray()
         val tl = List(tlArr.length()) { tlArr.optString(it) }.filter { it.isNotBlank() }
         val co = o.optJSONObject("lastCounters")

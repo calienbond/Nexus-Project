@@ -1,8 +1,10 @@
 package com.example.engine
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
@@ -10,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -80,9 +83,13 @@ class ClientRateLimiter(
 
 data class NeighborWifiState(
     val hotspotActive: Boolean = false,
+    val configuredSsid: String = NexusNeighborWifiEngine.DEFAULT_HOTSPOT_SSID,
+    val configuredPassphrase: String = NexusNeighborWifiEngine.DEFAULT_HOTSPOT_PASSPHRASE,
+    val alwaysBroadcastHotspot: Boolean = true,
+    val usingOsAssignedCredentials: Boolean = false,
     val hotspotSsid: String = "",
     val hotspotPassphrase: String = "",
-    val hotspotNote: String = "LocalOnlyHotspot standby — free local Wi-Fi, zero cloud.",
+    val hotspotNote: String = "Always-broadcast target: Freewifi / Freewifi. Auto-starts LocalOnlyHotspot when Wi-Fi permission is granted; set System Hotspot for exact SSID/key.",
     val udp47801Running: Boolean = false,
     val udpPort: Int = NexusNeighborWifiEngine.DISCOVERY_PORT,
     val cellular4gGatewayActive: Boolean = false,
@@ -120,10 +127,13 @@ data class NeighborWifiState(
 class NexusNeighborWifiEngine(
     private val context: Context,
     private val localPeerId: String = UUID.randomUUID().toString().take(8),
-    private val localLabel: String = "Nexus-${Build.MODEL?.take(10)?.ifBlank { "Node" } ?: "Node"}"
+    private val localLabel: String = DEFAULT_HOTSPOT_SSID
 ) {
     companion object {
         const val DISCOVERY_PORT = 47801
+        const val DEFAULT_HOTSPOT_SSID = "Freewifi"
+        const val DEFAULT_HOTSPOT_PASSPHRASE = "Freewifi"
+        private const val HOTSPOT_RETRY_COOLDOWN_MS = 30_000L
         private const val MAGIC = "NEXUS_WIFI_47801"
         private const val STORE_FILE = "neighbor_store_forward.json"
         private const val MAX_QUEUE = 64
@@ -139,15 +149,24 @@ class NexusNeighborWifiEngine(
             kind: String = "BEACON",
             msgId: String = UUID.randomUUID().toString().take(10),
             body: String = "",
-            ttl: Int = 3
+            ttl: Int = 3,
+            ssid: String = DEFAULT_HOTSPOT_SSID,
+            includeLocation: Boolean = false,
+            capabilityTag: String = MeshPrivacyGuard.CapabilityMetadata().toCompactTag()
         ): String = buildString {
             append('{')
             append("\"magic\":\"").append(jsonEscape(MAGIC)).append("\",")
+            append("\"ver\":").append(MeshPrivacyGuard.PROTOCOL_VERSION).append(',')
             append("\"kind\":\"").append(jsonEscape(kind)).append("\",")
             append("\"id\":\"").append(jsonEscape(msgId)).append("\",")
             append("\"from\":\"").append(jsonEscape(peerId)).append("\",")
             append("\"label\":\"").append(jsonEscape(label.take(28))).append("\",")
-            append("\"geo\":\"").append(jsonEscape(coarseGeohash.take(4))).append("\",")
+            append("\"ssid\":\"").append(jsonEscape(ssid.take(32))).append("\",")
+            append("\"chain\":\"").append(jsonEscape(MeshPrivacyGuard.LINK_CHAIN_WIRE)).append("\",")
+            append("\"caps\":\"").append(jsonEscape(capabilityTag.take(96))).append("\",")
+            if (includeLocation && coarseGeohash.isNotBlank()) {
+                append("\"geo\":\"").append(jsonEscape(coarseGeohash.take(4))).append("\",")
+            }
             append("\"gw\":").append(hasGatewayUplink).append(',')
             append("\"iso\":").append(guestIsolated).append(',')
             append("\"r\":").append(swarmOrderR.coerceIn(0f, 1f).toDouble()).append(',')
@@ -250,7 +269,8 @@ class NexusNeighborWifiEngine(
             val swarmOrderR: Float,
             val body: String,
             val ttl: Int,
-            val timestampMs: Long
+            val timestampMs: Long,
+            val ssid: String = ""
         )
 
         fun decodeBeaconJson(raw: String): Decoded47801Packet? = runCatching {
@@ -270,7 +290,8 @@ class NexusNeighborWifiEngine(
                 swarmOrderR = (map["r"]?.toFloatOrNull() ?: 0.5f).coerceIn(0f, 1f),
                 body = map["body"].orEmpty().take(180),
                 ttl = (map["ttl"]?.toIntOrNull() ?: 3).coerceIn(0, 5),
-                timestampMs = map["ts"]?.toLongOrNull() ?: System.currentTimeMillis()
+                timestampMs = map["ts"]?.toLongOrNull() ?: System.currentTimeMillis(),
+                ssid = map["ssid"].orEmpty().take(32)
             )
         }.getOrNull()
 
@@ -359,8 +380,16 @@ class NexusNeighborWifiEngine(
 
     private var hotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
     @Volatile
+    private var lastHotspotAttemptMs: Long = 0L
+    @Volatile
     private var udpRunning = false
     private var udpSocket: DatagramSocket? = null
+    @Volatile
+    private var sharedPassphrase: String = ""
+
+    fun updateSharedPassphrase(passphrase: String) {
+        sharedPassphrase = passphrase.trim()
+    }
 
     init {
         loadQueue()
@@ -396,6 +425,40 @@ class NexusNeighborWifiEngine(
         )
     }
 
+    fun hasHotspotPermission(): Boolean {
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val nearbyGranted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.NEARBY_WIFI_DEVICES
+            ) == PackageManager.PERMISSION_GRANTED
+            nearbyGranted || fineGranted
+        } else {
+            fineGranted
+        }
+    }
+
+    fun setAlwaysBroadcastHotspot(enabled: Boolean) {
+        _state.value = _state.value.copy(alwaysBroadcastHotspot = enabled)
+    }
+
+    /**
+     * Keeps the local hotspot broadcasting automatically when permissions are already
+     * granted, with a cooldown so the watchdog never spams the OS Wi-Fi service.
+     */
+    fun ensureHotspotBroadcastIfPermitted(force: Boolean = false) {
+        val cur = _state.value
+        if (!cur.alwaysBroadcastHotspot || cur.hotspotActive || hotspotReservation != null) return
+        if (!hasHotspotPermission()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastHotspotAttemptMs < HOTSPOT_RETRY_COOLDOWN_MS) return
+        lastHotspotAttemptMs = now
+        startLocalHotspot { _, _ -> }
+    }
+
     @SuppressLint("MissingPermission")
     fun startLocalHotspot(onResult: (Boolean, String) -> Unit) {
         if (hotspotReservation != null) {
@@ -407,6 +470,11 @@ class NexusNeighborWifiEngine(
             onResult(false, "Wi-Fi hardware unavailable on this device.")
             return
         }
+        lastHotspotAttemptMs = System.currentTimeMillis()
+        // NOTE: Non-system Android apps cannot pass a custom SoftApConfiguration (SSID/password)
+        // to startLocalOnlyHotspot — that overload is @SystemApi (NETWORK_SETTINGS / MDM only).
+        // We always keep the target profile "Freewifi" / "Freewifi" ready for System Hotspot
+        // settings while honestly reporting the real OS-assigned credentials returned in onStarted.
         runCatching {
             wm.startLocalOnlyHotspot(
                 object : WifiManager.LocalOnlyHotspotCallback() {
@@ -425,11 +493,19 @@ class NexusNeighborWifiEngine(
                         } else {
                             legacyCfg?.preSharedKey.orEmpty().trim('"')
                         }
+                        val matchesTarget = ssid == DEFAULT_HOTSPOT_SSID && pass == DEFAULT_HOTSPOT_PASSPHRASE
                         _state.value = _state.value.copy(
                             hotspotActive = true,
+                            configuredSsid = DEFAULT_HOTSPOT_SSID,
+                            configuredPassphrase = DEFAULT_HOTSPOT_PASSPHRASE,
+                            usingOsAssignedCredentials = !matchesTarget,
                             hotspotSsid = ssid.ifBlank { "LocalOnlyHotspot" },
                             hotspotPassphrase = pass,
-                            hotspotNote = "Neighbor Wi-Fi LIVE (OS WPA2/WPA3 local-only; use System Settings to share 4G)."
+                            hotspotNote = if (matchesTarget) {
+                                "Broadcasting $DEFAULT_HOTSPOT_SSID (key: $DEFAULT_HOTSPOT_PASSPHRASE)."
+                            } else {
+                                "Android assigned random LocalOnlyHotspot credentials. To broadcast exact '$DEFAULT_HOTSPOT_SSID' / '$DEFAULT_HOTSPOT_PASSPHRASE', copy them into System Hotspot Settings."
+                            }
                         )
                         onResult(true, "Hotspot live: ${ssid.ifBlank { "ready" }}")
                     }
@@ -438,7 +514,12 @@ class NexusNeighborWifiEngine(
                         hotspotReservation = null
                         _state.value = _state.value.copy(
                             hotspotActive = false,
-                            hotspotNote = "LocalOnlyHotspot stopped."
+                            usingOsAssignedCredentials = false,
+                            hotspotNote = if (_state.value.alwaysBroadcastHotspot) {
+                                "Hotspot stopped by OS — watchdog will retry auto-broadcast (target: $DEFAULT_HOTSPOT_SSID)."
+                            } else {
+                                "LocalOnlyHotspot paused."
+                            }
                         )
                     }
 
@@ -464,14 +545,22 @@ class NexusNeighborWifiEngine(
         }
     }
 
-    fun stopLocalHotspot() {
+    fun stopLocalHotspot(userInitiated: Boolean = false) {
         runCatching { hotspotReservation?.close() }
         hotspotReservation = null
-        _state.value = _state.value.copy(
+        val cur = _state.value
+        val keepAuto = if (userInitiated) false else cur.alwaysBroadcastHotspot
+        _state.value = cur.copy(
             hotspotActive = false,
+            alwaysBroadcastHotspot = keepAuto,
+            usingOsAssignedCredentials = false,
             hotspotSsid = "",
             hotspotPassphrase = "",
-            hotspotNote = "LocalOnlyHotspot standby — free local Wi-Fi, zero cloud."
+            hotspotNote = if (userInitiated) {
+                "LocalOnlyHotspot paused — tap Start Wi-Fi to resume always-broadcast ($DEFAULT_HOTSPOT_SSID)."
+            } else {
+                "Always-broadcast target: $DEFAULT_HOTSPOT_SSID / $DEFAULT_HOTSPOT_PASSPHRASE."
+            }
         )
     }
 
@@ -505,7 +594,12 @@ class NexusNeighborWifiEngine(
                     val dp = DatagramPacket(buf, buf.size)
                     sock.receive(dp)
                     val senderIp = dp.address?.hostAddress ?: "LAN"
-                    val raw = String(dp.data, 0, dp.length, Charsets.UTF_8)
+                    val rawWire = String(dp.data, 0, dp.length, Charsets.UTF_8)
+                    val raw = when (val unwrapped = MeshAutoCipherEngine.unwrapInbound(rawWire, sharedPassphrase)) {
+                        is MeshAutoCipherEngine.UnwrapResult.Decrypted -> unwrapped.plaintext
+                        is MeshAutoCipherEngine.UnwrapResult.OpenMetadata -> unwrapped.plaintext
+                        is MeshAutoCipherEngine.UnwrapResult.Rejected -> continue
+                    }
                     if (MeshRtcSignalCodec.isRtcSignalJson(raw)) {
                         signalingListener?.invoke(raw, senderIp)
                         continue
@@ -622,14 +716,16 @@ class NexusNeighborWifiEngine(
         val cur = _state.value
         val msgId = UUID.randomUUID().toString().take(10)
         val payload = encodeBeaconJson(
-            peerId = localPeerId,
-            label = localLabel,
-            coarseGeohash = coarseGeohash,
+            peerId = MeshPrivacyGuard.rotateAnonNodeId(localPeerId),
+            label = MeshPrivacyGuard.BROADCAST_NAME,
+            coarseGeohash = "",
             hasGatewayUplink = cur.cellular4gGatewayActive,
             guestIsolated = cur.guestIsolationEnabled,
             swarmOrderR = swarmOrderR,
             kind = "BEACON",
-            msgId = msgId
+            msgId = msgId,
+            ssid = cur.configuredSsid,
+            includeLocation = false
         )
         sendRawBroadcast(payload) { ok ->
             if (ok) {
@@ -665,16 +761,17 @@ class NexusNeighborWifiEngine(
             lastActivityNote = "Stored locally (${nextQ.size} queued) — forwarding on :$DISCOVERY_PORT…"
         )
         val payload = encodeBeaconJson(
-            peerId = localPeerId,
-            label = localLabel,
-            coarseGeohash = coarseGeohash,
+            peerId = MeshPrivacyGuard.rotateAnonNodeId(localPeerId),
+            label = MeshPrivacyGuard.BROADCAST_NAME,
+            coarseGeohash = "",
             hasGatewayUplink = cur.cellular4gGatewayActive,
             guestIsolated = cur.guestIsolationEnabled,
             swarmOrderR = swarmOrderR,
             kind = "SFW",
             msgId = env.id,
             body = clean,
-            ttl = env.ttl
+            ttl = env.ttl,
+            includeLocation = false
         )
         sendRawBroadcast(payload) { ok ->
             if (ok) {
@@ -743,7 +840,7 @@ class NexusNeighborWifiEngine(
             "nexus_wg0.conf" to buildSelfHostedWireGuardConfig(localLabel, localPeerId)
         }
         val file = File(dir, name)
-        file.writeText(body, Charsets.UTF_8)
+        AtomicFileStore.writeTextAtomic(file, body, Charsets.UTF_8).getOrThrow()
         file
     }
 
@@ -760,21 +857,31 @@ class NexusNeighborWifiEngine(
         })
     }
 
-    fun sendRawSignalingBlocking(rawJson: String, targetIp: String = ""): Boolean = runCatching {
-        val bytes = rawJson.toByteArray(Charsets.UTF_8)
-        DatagramSocket().use { sock ->
-            if (targetIp.isNotBlank()) {
-                val clean = targetIp.substringBefore('%').trim()
-                val addr = InetAddress.getByName(clean)
-                sock.send(DatagramPacket(bytes, bytes.size, addr, DISCOVERY_PORT))
-            } else {
-                sock.broadcast = true
-                val addr = InetAddress.getByName("255.255.255.255")
-                sock.send(DatagramPacket(bytes, bytes.size, addr, DISCOVERY_PORT))
+    fun sendRawSignalingBlocking(rawJson: String, targetIp: String = ""): Boolean {
+        val wire = when (val wrapped = MeshAutoCipherEngine.wrapOutbound(rawJson, sharedPassphrase)) {
+            is MeshAutoCipherEngine.WrapResult.Encrypted -> wrapped.wirePayload
+            is MeshAutoCipherEngine.WrapResult.OpenMetadata -> wrapped.wirePayload
+            is MeshAutoCipherEngine.WrapResult.RefusedUnkeyed -> {
+                _state.value = _state.value.copy(lastActivityNote = wrapped.reason)
+                return false
             }
         }
-        true
-    }.getOrDefault(false)
+        return runCatching {
+            val bytes = wire.toByteArray(Charsets.UTF_8)
+            DatagramSocket().use { sock ->
+                if (targetIp.isNotBlank()) {
+                    val clean = targetIp.substringBefore('%').trim()
+                    val addr = InetAddress.getByName(clean)
+                    sock.send(DatagramPacket(bytes, bytes.size, addr, DISCOVERY_PORT))
+                } else {
+                    sock.broadcast = true
+                    val addr = InetAddress.getByName("255.255.255.255")
+                    sock.send(DatagramPacket(bytes, bytes.size, addr, DISCOVERY_PORT))
+                }
+            }
+            true
+        }.getOrDefault(false)
+    }
 
     private fun sendRawBroadcast(json: String, onComplete: (Boolean) -> Unit) {
         thread(start = true, isDaemon = true, name = "Nexus47801Tx") {
@@ -782,15 +889,25 @@ class NexusNeighborWifiEngine(
         }
     }
 
-    private fun sendRawBroadcastBlocking(json: String): Boolean = runCatching {
-        val bytes = json.toByteArray(Charsets.UTF_8)
-        DatagramSocket().use { sock ->
-            sock.broadcast = true
-            val addr = InetAddress.getByName("255.255.255.255")
-            sock.send(DatagramPacket(bytes, bytes.size, addr, DISCOVERY_PORT))
+    private fun sendRawBroadcastBlocking(json: String): Boolean {
+        val wire = when (val wrapped = MeshAutoCipherEngine.wrapOutbound(json, sharedPassphrase)) {
+            is MeshAutoCipherEngine.WrapResult.Encrypted -> wrapped.wirePayload
+            is MeshAutoCipherEngine.WrapResult.OpenMetadata -> wrapped.wirePayload
+            is MeshAutoCipherEngine.WrapResult.RefusedUnkeyed -> {
+                _state.value = _state.value.copy(lastActivityNote = wrapped.reason)
+                return false
+            }
         }
-        true
-    }.getOrDefault(false)
+        return runCatching {
+            val bytes = wire.toByteArray(Charsets.UTF_8)
+            DatagramSocket().use { sock ->
+                sock.broadcast = true
+                val addr = InetAddress.getByName("255.255.255.255")
+                sock.send(DatagramPacket(bytes, bytes.size, addr, DISCOVERY_PORT))
+            }
+            true
+        }.getOrDefault(false)
+    }
 
     private fun persistQueue(queue: List<StoredForwardEnvelope>) {
         runCatching {
@@ -805,14 +922,16 @@ class NexusNeighborWifiEngine(
                     put("ttl", e.ttl)
                 })
             }
-            storeFile.writeText(arr.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(storeFile, arr.toString(), Charsets.UTF_8)
         }
     }
 
     private fun loadQueue() {
         runCatching {
-            if (!storeFile.exists()) return
-            val arr = JSONArray(storeFile.readText(Charsets.UTF_8))
+            val raw = AtomicFileStore.readTextValidated(storeFile, Charsets.UTF_8) {
+                AtomicFileStore.looksLikeCompleteJson(it)
+            }.content ?: return
+            val arr = JSONArray(raw)
             val loaded = mutableListOf<StoredForwardEnvelope>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue

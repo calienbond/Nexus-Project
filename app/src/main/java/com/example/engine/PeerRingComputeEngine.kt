@@ -363,14 +363,16 @@ object PeerRingComputeEngine {
                     }
                 })
             }
-            File(context.filesDir, STORE_FILE).writeText(root.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), root.toString(), Charsets.UTF_8)
         }
     }
 
     fun load(context: Context): PeerRingState = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return PeerRingState()
-        val root = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return PeerRingState()
+        val root = JSONObject(raw)
         val mirrors = mutableListOf<RingMirrorSnapshot>()
         root.optJSONArray("mirrors")?.let { arr ->
             for (i in 0 until arr.length()) {

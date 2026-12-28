@@ -276,6 +276,36 @@ class LocalForgeWallpaperService : WallpaperService() {
                 }
                 canvas.drawCircle(posX[i], posY[i], rad, nodePaint)
             }
+
+            // Additive live Overseer telemetry ring (mirrors real local state, zero extra allocations)
+            if (vesselState.wallpaperMirrorEnabled) {
+                val baseRingR = minDim * (0.14f + 0.03f * vesselState.ratioR)
+                val pulseBoost = if (vesselState.isInferring || vesselState.radioOnAir) 0.035f * breathe else 0.01f * breathe
+                linePaint.strokeWidth = if (vesselState.isInferring || vesselState.radioOnAir) 3.0f else 1.8f
+                linePaint.color = when {
+                    vesselState.radioOnAir -> Color.argb((120 + 70 * breathe).toInt().coerceIn(0, 220), 255, 179, 71)
+                    vesselState.isInferring -> Color.argb((110 + 70 * breathe).toInt().coerceIn(0, 220), 56, 189, 248)
+                    vesselState.relayActive -> Color.argb((80 + 40 * breathe).toInt().coerceIn(0, 180), 52, 211, 153)
+                    else -> Color.argb(55, 167, 139, 250)
+                }
+                canvas.drawCircle(cx, cy, baseRingR + minDim * pulseBoost, linePaint)
+
+                // Draw small distinct-ω peer orbit markers capped at 12 for smooth mobile FPS
+                val orbitCount = maxOf(vesselState.distinctOmegaCount, vesselState.peerCount).coerceIn(1, 12)
+                val orbitR = baseRingR + minDim * 0.055f
+                for (pIdx in 0 until orbitCount) {
+                    val omegaSpeed = 0.55f + (pIdx % 5) * 0.21f
+                    val theta = phase * omegaSpeed + pIdx * ((2.0 * PI / orbitCount).toFloat())
+                    val px = cx + cos(theta) * orbitR
+                    val py = cy + sin(theta) * orbitR
+                    nodePaint.color = if (pIdx < vesselState.peerCount) {
+                        Color.argb(210, 52, 211, 153)
+                    } else {
+                        Color.argb(120, 56, 189, 248)
+                    }
+                    canvas.drawCircle(px, py, if (pIdx < vesselState.peerCount) 5.5f else 3.5f, nodePaint)
+                }
+            }
         }
     }
 }

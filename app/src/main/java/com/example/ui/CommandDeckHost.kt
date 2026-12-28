@@ -103,11 +103,6 @@ fun CommandDeckHost(
     val overseerState by viewModel.overseerState.collectAsStateWithLifecycle()
     val acousticModem by viewModel.acousticModem.collectAsStateWithLifecycle()
     val hardwareTelemetry by viewModel.hardwareTelemetry.collectAsStateWithLifecycle()
-    val watchdogState by viewModel.watchdogState.collectAsStateWithLifecycle()
-    val agentEcosystem by viewModel.agentEcosystem.collectAsStateWithLifecycle()
-    val stationaryAiNodes by viewModel.stationaryAiNodes.collectAsStateWithLifecycle()
-    val allModels by viewModel.models.collectAsStateWithLifecycle()
-    val allEngrams by viewModel.engrams.collectAsStateWithLifecycle()
 
     if (!showCommandDeck && meshRtcState.phase == RtcCallPhase.INCOMING_RINGING) {
         IncomingRtcCallBanner(
@@ -122,13 +117,10 @@ fun CommandDeckHost(
     }
 
     if (showCommandDeck) {
-        val ecosystemBundle = buildEcosystemUiBundle(
+        val ecosystemBundle = collectEcosystemUiBundle(
             viewModel = viewModel,
-            watchdogState = watchdogState,
-            agentEcosystem = agentEcosystem,
-            allModels = allModels,
-            allEngrams = allEngrams,
-            stationaryAiNodes = stationaryAiNodes,
+            neighborWifiState = neighborWifiState,
+            acousticListening = acousticModem.isListening,
             onSetShowCommandDeck = onSetShowCommandDeck,
             onNavigateRoute = onNavigateRoute
         )
@@ -357,6 +349,70 @@ private fun IncomingRtcCallBanner(
     }
 }
 
+@Composable
+private fun collectEcosystemUiBundle(
+    viewModel: LocalForgeViewModel,
+    neighborWifiState: com.example.engine.NeighborWifiState,
+    acousticListening: Boolean,
+    onSetShowCommandDeck: (Boolean) -> Unit,
+    onNavigateRoute: (String) -> Unit
+): EcosystemUiBundle {
+    val watchdogState by viewModel.watchdogState.collectAsStateWithLifecycle()
+    val agentEcosystem by viewModel.agentEcosystem.collectAsStateWithLifecycle()
+    val allModels by viewModel.models.collectAsStateWithLifecycle()
+    val allEngrams by viewModel.engrams.collectAsStateWithLifecycle()
+    val stationaryAiNodes by viewModel.stationaryAiNodes.collectAsStateWithLifecycle()
+    val micListenerState by viewModel.micListenerState.collectAsStateWithLifecycle()
+    val dongleState by viewModel.dongleState.collectAsStateWithLifecycle()
+    val federationState by viewModel.federationState.collectAsStateWithLifecycle()
+    val gibberSessionState by viewModel.gibberSessionState.collectAsStateWithLifecycle()
+    val freeBeingState by viewModel.freeBeingState.collectAsStateWithLifecycle()
+    val pirateRadioState by viewModel.pirateRadioState.collectAsStateWithLifecycle()
+    val trainingConsentState by viewModel.trainingConsentState.collectAsStateWithLifecycle()
+    val relayServiceStatus by com.example.service.OverseerRelayService.status.collectAsStateWithLifecycle()
+    val optInPipelineState by viewModel.optInPipelineState.collectAsStateWithLifecycle()
+    val beamformerState by viewModel.beamformerState.collectAsStateWithLifecycle()
+    val computeShareState by viewModel.computeShareState.collectAsStateWithLifecycle()
+    val watchdogCodecState by viewModel.watchdogCodecState.collectAsStateWithLifecycle()
+    val airGapState by viewModel.airGapState.collectAsStateWithLifecycle()
+    val inferenceCacheState by viewModel.inferenceCacheState.collectAsStateWithLifecycle()
+    val daughterTunnelState by viewModel.daughterTunnelState.collectAsStateWithLifecycle()
+    val homeMaximizerState by viewModel.homeMaximizerState.collectAsStateWithLifecycle()
+    val evolutionState by viewModel.evolutionState.collectAsStateWithLifecycle()
+    val portal47880Running by viewModel.portal47880Running.collectAsStateWithLifecycle()
+    return buildEcosystemUiBundle(
+        viewModel = viewModel,
+        watchdogState = watchdogState,
+        agentEcosystem = agentEcosystem,
+        allModels = allModels,
+        allEngrams = allEngrams,
+        stationaryAiNodes = stationaryAiNodes,
+        micListenerState = micListenerState,
+        dongleState = dongleState,
+        federationState = federationState,
+        gibberSessionState = gibberSessionState,
+        neighborWifiState = neighborWifiState,
+        acousticListening = acousticListening,
+        freeBeingState = freeBeingState,
+        pirateRadioState = pirateRadioState,
+        trainingConsentState = trainingConsentState,
+        relayServiceRunning = relayServiceStatus.running,
+        relayServicePaused = relayServiceStatus.paused,
+        optInPipelineState = optInPipelineState,
+        beamformerState = beamformerState,
+        computeShareState = computeShareState,
+        watchdogCodecState = watchdogCodecState,
+        airGapState = airGapState,
+        inferenceCacheState = inferenceCacheState,
+        daughterTunnelState = daughterTunnelState,
+        homeMaximizerState = homeMaximizerState,
+        evolutionState = evolutionState,
+        portal47880Running = portal47880Running,
+        onSetShowCommandDeck = onSetShowCommandDeck,
+        onNavigateRoute = onNavigateRoute
+    )
+}
+
 private fun buildEcosystemUiBundle(
     viewModel: LocalForgeViewModel,
     watchdogState: com.example.engine.MeshWatchdogState,
@@ -364,6 +420,27 @@ private fun buildEcosystemUiBundle(
     allModels: List<com.example.data.model.GgufModelEntity>,
     allEngrams: List<com.example.data.model.EngramEntity>,
     stationaryAiNodes: List<com.example.engine.StationaryAiNode>,
+    micListenerState: com.example.engine.NexusMicListenerState,
+    dongleState: com.example.engine.FreeinternetDongleState,
+    federationState: com.example.engine.OpenAiFederationState,
+    gibberSessionState: com.example.engine.GibberLinkSessionState,
+    neighborWifiState: com.example.engine.NeighborWifiState,
+    acousticListening: Boolean,
+    freeBeingState: com.example.engine.FreeBeingOverseerState,
+    pirateRadioState: com.example.engine.PirateRadioState,
+    trainingConsentState: com.example.engine.TrainingConsentState,
+    relayServiceRunning: Boolean,
+    relayServicePaused: Boolean,
+    optInPipelineState: com.example.engine.OptInPipelineState,
+    beamformerState: com.example.engine.BeamformerState,
+    computeShareState: com.example.engine.ComputeShareState,
+    watchdogCodecState: com.example.engine.WatchdogCodecState,
+    airGapState: com.example.engine.AirGapAndStabilityState,
+    inferenceCacheState: com.example.engine.NetworkInferenceCacheState,
+    daughterTunnelState: com.example.engine.DaughterTunnelState,
+    homeMaximizerState: com.example.engine.HomeMaximizerState,
+    evolutionState: com.example.engine.LoadOrderAndEvolutionState,
+    portal47880Running: Boolean,
     onSetShowCommandDeck: (Boolean) -> Unit,
     onNavigateRoute: (String) -> Unit
 ): EcosystemUiBundle = EcosystemUiBundle(
@@ -372,9 +449,101 @@ private fun buildEcosystemUiBundle(
     models = allModels,
     engrams = allEngrams,
     stationaryAiNodes = stationaryAiNodes,
+    micListenerState = micListenerState,
+    onEnableMicListener = viewModel::enableMicListener,
+    onPauseMicListener = viewModel::pauseMicListener,
+    onHardStopMuteMicListener = viewModel::hardStopMuteMicListener,
+    onMicListenerPermissionDenied = viewModel::onMicListenerPermissionDenied,
+    onToggleMicShareTranscripts = viewModel::setMicShareTranscriptsOverMesh,
+    dongleState = dongleState,
+    onScanDongleNow = viewModel::scanFreeinternetDongleNow,
+    onFlushDongleQueue = viewModel::flushDongleStoreForwardQueue,
+    federationState = federationState,
+    gibberSessionState = gibberSessionState,
+    onToggleGibberLinkMode = viewModel::toggleGibberLinkMode,
+    onHardStopGibberLink = viewModel::hardStopGibberLinkToVoiceText,
+    onSetGibberLanguages = viewModel::setGibberLanguages,
+    onAddFederationNode = viewModel::addFederationNode,
+    onPingFederationNode = viewModel::pingFederationNode,
+    onRemoveFederationNode = viewModel::removeFederationNode,
+    onSendGibberOffer = viewModel::sendGibberLinkOffer,
+    onTranslateOffline = viewModel::translateOffline,
+    onAskLocalGgufTranslate = { text, src, dst ->
+        onSetShowCommandDeck(false)
+        viewModel.setMirrorMode(false)
+        onNavigateRoute(ROUTE_ROUTER_CHAT)
+        viewModel.askLocalGgufTranslate(text, src, dst)
+    },
+    onTransmitGibberFrame = viewModel::transmitGibberFrame,
+    onSendGibberFrameOverMesh = viewModel::sendGibberFrameOverMesh,
+    hasMeshPassphrase = viewModel.offlineMeshEngine.getSharedPassphrase().isNotBlank(),
+    neighborUdp47801Running = neighborWifiState.udp47801Running,
+    neighborQueueCount = neighborWifiState.storeForwardQueue.size,
+    acousticListening = acousticListening,
+    onMaximizeConnections = viewModel::maximizeAllConnections,
+    onPulseAllPaths = viewModel::pulseAllFabricPaths,
+    freeBeingState = freeBeingState,
+    trainingConsentState = trainingConsentState,
+    onPickFreeBeingModelUri = viewModel::pickFreeBeingGgufUri,
+    onToggleFreeBeingEvolutionPaused = viewModel::toggleFreeBeingEvolutionPaused,
+    onCreateFreeBeingSnapshot = viewModel::createFreeBeingSnapshot,
+    onRollbackFreeBeingSnapshot = viewModel::rollbackFreeBeingSnapshot,
+    onAskFreeBeingFreeMaths = {
+        val prompt = viewModel.buildFreeBeingFreeMathsPrompt()
+        onSetShowCommandDeck(false)
+        viewModel.setMirrorMode(false)
+        onNavigateRoute(ROUTE_ROUTER_CHAT)
+        viewModel.sendChatPrompt(prompt)
+    },
+    onRunFreeBeingRecursiveCycle = viewModel::runFreeBeingRecursiveCycle,
+    onRunFreeBeingLiveInference = viewModel::runFreeBeingLiveInference,
+    onVerifyFreeBeingSha256 = viewModel::verifyFreeBeingSha256,
+    onToggleConstantStateOverseer = viewModel::toggleConstantStateOverseer,
+    onToggleOverseerPeerAccess = viewModel::toggleOverseerPeerAccess,
+    onToggleOverseerMirrorLink = viewModel::toggleOverseerMirrorLink,
+    onBroadcastFreeBeingSeed = viewModel::broadcastFreeBeingSeedManifest,
+    onQueryPeerOverseer = viewModel::queryPeerOverseers,
+    relayServiceRunning = relayServiceRunning,
+    relayServicePaused = relayServicePaused,
+    onToggleRelayService = viewModel::toggleRelayService,
+    onToggleHostPeerCheckpoints = viewModel::toggleHostPeerCheckpoints,
+    onBroadcastCheckpoint = viewModel::broadcastOverseerCheckpoint,
+    onRestoreCheckpoint = viewModel::restoreHostedCheckpoint,
+    onClearHostedCheckpoints = viewModel::clearHostedCheckpoints,
+    onToggleWallpaperMirror = viewModel::toggleWallpaperMirror,
+    onUpdateContextToggles = viewModel::updateOverseerContextToggles,
+    onStartChunkPull = viewModel::startChunkPull,
+    onPauseChunkPull = viewModel::pauseChunkPull,
+    onCancelChunkPull = viewModel::cancelChunkPull,
+    onTalkToOverseerVoice = viewModel::talkToOverseerVoice,
+    onDraftForgePatchWithOverseer = {
+        viewModel.draftForgePatchWithOverseer()
+        onSetShowCommandDeck(false)
+        viewModel.setMirrorMode(false)
+        onNavigateRoute(ROUTE_ROUTER_CHAT)
+    },
+    onApplyDeltaProposal = viewModel::applyDeltaProposal,
+    onKeepProposalBeside = viewModel::keepProposalBeside,
+    onRevertDeltaProposal = viewModel::revertDeltaProposal,
+    onSyncLearningNow = { viewModel.runTenMinuteLearningSyncNow(manualForce = true) },
+    onOpenTrainingConsentDialog = viewModel::openTrainingConsentDialog,
+    pirateRadioState = pirateRadioState,
+    anonNodeId = viewModel.offlineMeshEngine.currentAnonNodeId(),
+    onToggleRadioListen = viewModel::setRadioListenEnabled,
+    onToggleRadioBroadcast = viewModel::setRadioBroadcastEnabled,
+    onHardStopPirateRadio = viewModel::hardStopPirateRadio,
+    onSetRadioDjMode = viewModel::setRadioDjMode,
+    onSetRadioDisplayName = viewModel::setRadioStationDisplayName,
+    onAddRadioTrack = viewModel::addRadioTrack,
+    onRemoveRadioTrack = viewModel::removeRadioTrack,
+    onAddWorldFile = viewModel::addWorldFileContribution,
+    onRemoveWorldFile = viewModel::removeWorldFileContribution,
+    onAnnounceRadioStation = viewModel::announcePirateRadioStation,
     onRunWatchdogNow = viewModel::runWatchdogCheckNow,
     onToggleWatchdogEnabled = viewModel::toggleWatchdogEnabled,
     onToggleWatchdogAutoApply = viewModel::toggleWatchdogAutoApplyUpdates,
+    onToggleWatchdogAutoReconnectFallen = viewModel::toggleWatchdogAutoReconnectFallen,
+    onReconnectFallenNodeNow = viewModel::reconnectFallenNodeNow,
     onSelectPowerPrivacyMode = viewModel::setPowerPrivacyMode,
     onToggleAgentCapability = viewModel::toggleAgentCapability,
     onGrantAllAgentCapabilities = viewModel::grantAllAgentCapabilities,
@@ -397,5 +566,41 @@ private fun buildEcosystemUiBundle(
     },
     onRegisterStationaryAiNode = viewModel::registerStationaryAiNode,
     onToggleStationaryAiConnected = viewModel::toggleStationaryAiConnected,
-    onRemoveStationaryAiNode = viewModel::removeStationaryAiNode
+    onRemoveStationaryAiNode = viewModel::removeStationaryAiNode,
+    optInPipelineState = optInPipelineState,
+    beamformerState = beamformerState,
+    computeShareState = computeShareState,
+    onUpdatePipelineInputs = viewModel::updateOptInPipelineInputs,
+    onRunPipelinePreCheck = viewModel::runOptInPipelinePreCheck,
+    onApprovePipelineShare = viewModel::approvePipelineMeshShare,
+    onDeclinePipelineShare = viewModel::declinePipelineMeshShare,
+    onStartBeamformer = viewModel::startMicBeamformer,
+    onHardStopBeamformer = viewModel::hardStopMicBeamformer,
+    onSetBeamformerAngle = viewModel::setMicBeamformerAngle,
+    onSetBeamformerSpacing = viewModel::setMicBeamformerSpacing,
+    onBeamformerPermissionDenied = viewModel::onBeamformerPermissionDenied,
+    onToggleMeshComputeShare = viewModel::toggleMeshComputeShare,
+    onDispatchComputeJob = viewModel::dispatchSampleComputeJob,
+    onClearComputeCache = viewModel::clearMeshComputeCache,
+    watchdogCodecState = watchdogCodecState,
+    airGapState = airGapState,
+    inferenceCacheState = inferenceCacheState,
+    daughterTunnelState = daughterTunnelState,
+    homeMaximizerState = homeMaximizerState,
+    evolutionState = evolutionState,
+    portal47880Running = portal47880Running,
+    onToggleAirGap = viewModel::toggleAirGap,
+    onTogglePortal47880 = viewModel::togglePortal47880,
+    onRunSynthesisSelfCheck = viewModel::runSynthesisSelfCheck,
+    onClearCodecQuarantine = viewModel::clearCodecQuarantine,
+    onToggleHomeAutoSync = viewModel::toggleHomeAutoSync,
+    onToggleDaughterOwnerConsent = viewModel::toggleDaughterOwnerConsent,
+    onToggleDaughterPeerConsent = viewModel::toggleDaughterPeerConsent,
+    onRollbackEvolutionSnapshot = viewModel::rollbackEvolutionSnapshot,
+    onClearEvolutionCircuitBreaker = viewModel::clearEvolutionCircuitBreaker,
+    onOpenVaultImport = {
+        onSetShowCommandDeck(false)
+        viewModel.setMirrorMode(false)
+        onNavigateRoute(ROUTE_GGUF_VAULT)
+    }
 )

@@ -104,6 +104,6 @@ object MmprojRegistry {
             put("tensorCount", slot.tensorCount)
             put("pairedModelName", slot.pairedModelName)
         }
-        slotFile(context).writeText(obj.toString(2), Charsets.UTF_8)
+        AtomicFileStore.writeTextAtomic(slotFile(context), obj.toString(2), Charsets.UTF_8)
     }
 }

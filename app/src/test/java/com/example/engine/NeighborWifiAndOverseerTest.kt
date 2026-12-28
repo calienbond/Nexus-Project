@@ -26,11 +26,22 @@ class NeighborWifiAndOverseerTest {
         assertNotNull(parsed)
         assertEquals("SFW", parsed!!.kind)
         assertEquals("node_abc", parsed.fromPeerId)
-        assertEquals("9q8y", parsed.coarseGeohash)
+        assertEquals("", parsed.coarseGeohash)
         assertTrue(parsed.hasGatewayUplink)
         assertTrue(parsed.guestIsolated)
         assertEquals("hello offline mesh", parsed.body)
         assertEquals(3, parsed.ttl)
+        assertEquals("Freewifi", parsed.ssid)
+    }
+
+    @Test
+    fun defaultHotspotProfileIsAlwaysBroadcastFreewifi() {
+        val state = NeighborWifiState()
+        assertEquals("Freewifi", NexusNeighborWifiEngine.DEFAULT_HOTSPOT_SSID)
+        assertEquals("Freewifi", NexusNeighborWifiEngine.DEFAULT_HOTSPOT_PASSPHRASE)
+        assertEquals("Freewifi", state.configuredSsid)
+        assertEquals("Freewifi", state.configuredPassphrase)
+        assertTrue(state.alwaysBroadcastHotspot)
     }
 
     @Test

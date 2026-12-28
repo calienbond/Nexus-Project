@@ -368,14 +368,16 @@ object RecursiveTurnPipeline {
                 put("maxDepth", spine.maxDepth)
                 put("updatedAtMs", spine.updatedAtMs)
             }.toString()
-            File(context.filesDir, STORE_FILE).writeText(json, Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), json, Charsets.UTF_8)
         }
     }
 
     fun load(context: Context): PersistentContextSpine = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return PersistentContextSpine()
-        val o = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return PersistentContextSpine()
+        val o = JSONObject(raw)
         val eqArr = o.optJSONArray("lastEquations") ?: JSONArray()
         val eqs = List(eqArr.length()) { eqArr.optString(it) }.filter { it.isNotBlank() }
         PersistentContextSpine(

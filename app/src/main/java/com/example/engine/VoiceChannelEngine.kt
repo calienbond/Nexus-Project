@@ -219,13 +219,18 @@ class VoiceChannelEngine(private val context: Context) {
         _state.value = _state.value.copy(ambientAudioOn = active)
     }
 
-    fun speak(text: String) {
+    private val speechQueue = EmergentSpeechAndUpdateQueue()
+
+    fun speakQueued(text: String, source: SpeechSource = SpeechSource.AI_REPLY, flush: Boolean = false) {
         val engine = tts ?: return
         if (!_state.value.ttsReady) return
         val clean = sanitizeForSpeech(text)
         if (clean.isBlank()) return
-
+        if (!flush) {
+            speechQueue.enqueue(source, clean)
+        }
         val st = _state.value
+        val mode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         mainHandler.post {
             runCatching {
                 st.selectedVoiceName?.let { chosen ->
@@ -233,12 +238,18 @@ class VoiceChannelEngine(private val context: Context) {
                 }
                 engine.setPitch(st.pitch.coerceIn(0.55f, 1.65f))
                 engine.setSpeechRate(st.speechRate.coerceIn(0.60f, 1.85f))
-                engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "nexus_${System.currentTimeMillis()}")
+                engine.speak(clean, mode, null, "nexus_${source.name.lowercase()}_${System.currentTimeMillis()}")
             }
         }
     }
 
+    fun speak(text: String) {
+        // Default QUEUE_ADD so emergent speech & AI replies mesh cleanly without canceling each other.
+        speakQueued(text, source = SpeechSource.AI_REPLY, flush = false)
+    }
+
     fun stopSpeaking() {
+        speechQueue.clearAll()
         mainHandler.post {
             runCatching { tts?.stop() }
             _state.value = _state.value.copy(isSpeaking = false)

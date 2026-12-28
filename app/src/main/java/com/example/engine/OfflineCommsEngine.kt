@@ -297,10 +297,11 @@ object OfflineCommsEngine {
     ): Result<File> = runCatching {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val file = File(dir, "nexus_friend_${localPeerId.take(8)}.nexus.json")
-        file.writeText(
+        AtomicFileStore.writeTextAtomic(
+            file,
             buildInviteJson(localDisplayName, localPeerId, coarseGeohash, nexusHash),
             Charsets.UTF_8
-        )
+        ).getOrThrow()
         file
     }
 
@@ -471,14 +472,16 @@ object OfflineCommsEngine {
                     }
                 })
             }
-            File(context.filesDir, STORE_FILE).writeText(root.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), root.toString(), Charsets.UTF_8)
         }
     }
 
     fun load(context: Context): OfflineCommsState = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return OfflineCommsState()
-        val root = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return OfflineCommsState()
+        val root = JSONObject(raw)
         val friends = mutableListOf<FriendContact>()
         root.optJSONArray("friends")?.let { arr ->
             for (i in 0 until arr.length()) {

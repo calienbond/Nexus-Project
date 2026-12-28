@@ -56,14 +56,16 @@ object QuickReplyTemplates {
                 list.take(MAX_PER_FRIEND).forEach { arr.put(it) }
                 root.put(fid, arr)
             }
-            File(context.filesDir, STORE_FILE).writeText(root.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), root.toString(), Charsets.UTF_8)
         }
     }
 
     fun load(context: Context): Map<String, List<String>> = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return emptyMap()
-        val root = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return emptyMap()
+        val root = JSONObject(raw)
         val out = mutableMapOf<String, List<String>>()
         val keys = root.keys()
         while (keys.hasNext()) {

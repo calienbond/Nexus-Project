@@ -51,9 +51,10 @@ class QuantumWebRtcTest {
             }
         }
         assertNotNull(completed)
-        assertEquals("call_42", completed!!.callId)
-        assertEquals(RtcSignalKind.SDP_OFFER, completed!!.kind)
-        assertEquals(fakeSdp, completed!!.payload)
+        val finalEnvelope = requireNotNull(completed)
+        assertEquals("call_42", finalEnvelope.callId)
+        assertEquals(RtcSignalKind.SDP_OFFER, finalEnvelope.kind)
+        assertEquals(fakeSdp, finalEnvelope.payload)
     }
 
     @Test

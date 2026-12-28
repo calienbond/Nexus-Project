@@ -237,14 +237,16 @@ object AgentActionBridge {
                 prof.granted.forEach { arr.put(it.name) }
                 root.put(role, arr)
             }
-            File(context.filesDir, PERM_FILE).writeText(root.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, PERM_FILE), root.toString(), Charsets.UTF_8)
         }
     }
 
     fun loadPermissions(context: Context): Map<String, RolePermissionProfile> = runCatching {
         val f = File(context.filesDir, PERM_FILE)
-        if (!f.exists()) return AgentEcosystemState.defaultAllGrantedPermissions()
-        val root = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return AgentEcosystemState.defaultAllGrantedPermissions()
+        val root = JSONObject(raw)
         val out = AgentEcosystemState.defaultAllGrantedPermissions().toMutableMap()
         ModelRole.entries.forEach { r ->
             val arr = root.optJSONArray(r.key) ?: return@forEach
@@ -273,14 +275,16 @@ object AgentActionBridge {
                     put("ts", r.timestampMs)
                 })
             }
-            File(context.filesDir, LOG_FILE).writeText(arr.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, LOG_FILE), arr.toString(), Charsets.UTF_8)
         }
     }
 
     fun loadActionLog(context: Context): List<AgentActionRecord> = runCatching {
         val f = File(context.filesDir, LOG_FILE)
-        if (!f.exists()) return emptyList()
-        val arr = JSONArray(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return emptyList()
+        val arr = JSONArray(raw)
         buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue

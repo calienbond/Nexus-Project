@@ -128,12 +128,21 @@ fun AiPartnersAndWatchdogCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val fallenCount = watchdog.fallenNodes.count {
+                        it.status == com.example.engine.NodeLinkStatus.FALLEN ||
+                            it.status == com.example.engine.NodeLinkStatus.RECONNECTING
+                    }
                     MetricPill(text = "Checks: ${watchdog.totalChecks}", accent = accents.coder)
                     MetricPill(text = "Recoveries: ${watchdog.totalRecoveries}", accent = accents.main)
+                    MetricPill(
+                        text = if (fallenCount > 0) "Fallen: $fallenCount" else "All Nodes Up",
+                        accent = if (fallenCount > 0) accents.reasoning else accents.custom
+                    )
                     MetricPill(text = "${watchdog.intervalSeconds}s cadence", accent = accents.custom)
                 }
 
@@ -203,6 +212,81 @@ fun AiPartnersAndWatchdogCard(
                         onCheckedChange = bundle.onToggleWatchdogAutoApply,
                         modifier = Modifier.testTag("watchdog_auto_apply_switch")
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-Reconnect Fallen Nodes", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Backoff probes (15s–5m) for stale mesh, dongle, GibberLink & Open AI nodes",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = watchdog.autoReconnectFallenNodes,
+                        onCheckedChange = bundle.onToggleWatchdogAutoReconnectFallen,
+                        modifier = Modifier.testTag("watchdog_auto_fallen_switch")
+                    )
+                }
+
+                if (watchdog.fallenNodes.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "FALLEN & RECOVERING NODES (${watchdog.fallenNodes.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        watchdog.fallenNodes.take(6).forEach { node ->
+                            val nodeAccent = when (node.status) {
+                                com.example.engine.NodeLinkStatus.RECOVERED -> accents.custom
+                                com.example.engine.NodeLinkStatus.RECONNECTING -> accents.coder
+                                com.example.engine.NodeLinkStatus.FALLEN -> accents.reasoning
+                                com.example.engine.NodeLinkStatus.ONLINE -> accents.custom
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxWidth().testTag("fallen_node_${node.key}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            "${node.label} · ${node.status.label}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = nodeAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "${node.kind.label} · tries ${node.attempts}/${node.maxAutoAttempts} · ${node.note}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (node.status != com.example.engine.NodeLinkStatus.RECOVERED) {
+                                        OutlinedButton(
+                                            onClick = { bundle.onReconnectFallenNodeNow(node.key) },
+                                            modifier = Modifier.testTag("reconnect_node_${node.key}")
+                                        ) {
+                                            Text("Reconnect", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Button(

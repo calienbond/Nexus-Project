@@ -68,6 +68,14 @@ class GgufEngineManager(
         allowExtendedResponses = enabled
     }
 
+    @Volatile
+    var rawUncappedStreaming: Boolean = false
+        private set
+
+    fun setRawUncappedStreaming(enabled: Boolean) {
+        rawUncappedStreaming = enabled
+    }
+
     private val _status = MutableStateFlow<EngineStatus>(EngineStatus.Idle)
     override val status: StateFlow<EngineStatus> = _status.asStateFlow()
 

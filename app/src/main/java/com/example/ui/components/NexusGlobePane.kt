@@ -46,7 +46,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -847,7 +846,7 @@ fun NexusGlobePane(
 
         // 1b. Freedom Substrate Math & Controls (with plain-English descriptors)
         item {
-            var passphraseDraft by remember { mutableStateOf("") }
+            val autoCodecNotice = "Passwordless EC P-256 Watchdog Auto-Codec active — zero passwords, GGUFs stay raw."
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -1013,33 +1012,28 @@ fun NexusGlobePane(
                         }
                     }
 
-                    // Optional HMAC-SHA256 Neighbor Relay Passphrase
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Neighbor Relay Key (Optional)", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Leave blank for open neighbor relays, or enter a shared passphrase to HMAC-SHA256 sign and reject tampered frames.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                    // Passwordless Watchdog Auto-Codec (zero passphrase UI anywhere)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth().testTag("passwordless_autocodec_status")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            OutlinedTextField(
-                                value = passphraseDraft,
-                                onValueChange = { passphraseDraft = it },
-                                label = { Text("Shared key") },
-                                singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                modifier = Modifier.weight(1f).testTag("mesh_passphrase_input")
+                            Text(
+                                "Passwordless Auto-Codec Active",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
                             )
-                            OutlinedButton(
-                                onClick = { onSetRelayPassphrase(passphraseDraft) },
-                                modifier = Modifier.testTag("mesh_passphrase_apply_button")
-                            ) {
-                                Text(if (passphraseDraft.isBlank()) "Open" else "Sign", maxLines = 1)
-                            }
+                            Text(
+                                autoCodecNotice,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 

@@ -78,8 +78,8 @@ android {
     applicationId = "com.aistudio.localforge.qxmvpk"
     minSdk = 26
     targetSdk = 37
-    versionCode = 9
-    versionName = "9.0"
+    versionCode = 15
+    versionName = "11.2.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -186,6 +186,9 @@ dependencies {
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
   implementation(libs.stream.webrtc.android)
+  implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.barcode.scanning)
+  implementation(libs.mlkit.image.labeling)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

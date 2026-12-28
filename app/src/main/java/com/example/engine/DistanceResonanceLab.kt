@@ -205,7 +205,7 @@ object DistanceResonanceLab {
 
     fun savePairs(context: Context, pairs: List<PairedNodeSync>) {
         runCatching {
-            File(context.filesDir, PAIRS_FILE).writeText(pairsToJson(pairs), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, PAIRS_FILE), pairsToJson(pairs), Charsets.UTF_8)
         }
     }
 

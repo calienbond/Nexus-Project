@@ -25,6 +25,18 @@ enum class MeshTransport(val label: String) {
     FILE_RELAY("Offline File Relay")
 }
 
+enum class MeshPriority(val rank: Int) {
+    EMERGENCY(0),
+    DIRECT(1),
+    SHELL_SYNC(2),
+    PUBLIC_FEEDS(3)
+}
+
+enum class SenderKind {
+    HUMAN,
+    AI_AGENT
+}
+
 data class MeshPacket(
     val id: String,
     val fromPeerId: String,
@@ -38,16 +50,28 @@ data class MeshPacket(
     val ttl: Int = DEFAULT_TTL,
     val payloadDigest: String = "",
     val geohash: String = "",
-    val mac: String = ""
+    val mac: String = "",
+    val priority: MeshPriority = MeshPriority.DIRECT,
+    val expiresAtMs: Long = 0L,
+    val senderKind: SenderKind = SenderKind.HUMAN,
+    val signatureB64: String = "",
+    val signerPubKeyB64: String = ""
 ) {
     fun resolvedDigest(): String =
         payloadDigest.ifBlank { MeshSecurityAndGeo.sha256Hex(payload, 16) }
 
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean =
+        expiresAtMs > 0L && nowMs > expiresAtMs
+
+    fun exceedsSizeCap(maxBytes: Int = MAX_PACKET_BYTES): Boolean =
+        payload.toByteArray(Charsets.UTF_8).size > maxBytes
+
     fun canonicalForMac(): String =
-        "v1|$id|$parentHash|$ttl|$fromPeerId|$transport|$nexusHash|${resolvedDigest()}|$geohash|$timestampMs"
+        "v1|$id|$parentHash|$ttl|$fromPeerId|$transport|$nexusHash|${resolvedDigest()}|$geohash|$timestampMs|${priority.name}|${senderKind.name}|$expiresAtMs"
 
     companion object {
         const val DEFAULT_TTL = 3
+        const val MAX_PACKET_BYTES = 16_384
     }
 }
 
@@ -75,7 +99,7 @@ data class MeshPacketPulse(
 
 data class OfflineMeshState(
     val localPeerId: String = "",
-    val localLabel: String = "LocalForge Node",
+    val localLabel: String = NexusNeighborWifiEngine.DEFAULT_HOTSPOT_SSID,
     val isLanMeshRunning: Boolean = false,
     val localEndpoints: List<String> = emptyList(),
     val peers: List<MeshPeer> = emptyList(),
@@ -112,7 +136,7 @@ data class OfflineMeshState(
  */
 class OfflineMeshEngine(
     private val localPeerId: String = UUID.randomUUID().toString().take(8),
-    private val localLabel: String = "A16-${android.os.Build.MODEL?.take(10)?.ifBlank { "Node" } ?: "Node"}",
+    private val localLabel: String = NexusNeighborWifiEngine.DEFAULT_HOTSPOT_SSID,
     private val udpPort: Int = OfflineMeshState.DEFAULT_PORT
 ) {
     companion object {
@@ -140,6 +164,11 @@ class OfflineMeshEngine(
                 put("digest", digest)
                 if (signed.geohash.isNotBlank()) put("geo", signed.geohash.take(6))
                 if (mac.isNotBlank()) put("mac", mac)
+                put("prio", signed.priority.name)
+                if (signed.expiresAtMs > 0L) put("exp", signed.expiresAtMs)
+                put("skind", signed.senderKind.name)
+                if (signed.signatureB64.isNotBlank()) put("sig", signed.signatureB64)
+                if (signed.signerPubKeyB64.isNotBlank()) put("pub", signed.signerPubKeyB64)
             }.toString()
         }
 
@@ -165,8 +194,17 @@ class OfflineMeshEngine(
                 ttl = o.optInt("ttl", MeshPacket.DEFAULT_TTL),
                 payloadDigest = o.optString("digest", ""),
                 geohash = o.optString("geo", "").take(6),
-                mac = o.optString("mac", "")
+                mac = o.optString("mac", ""),
+                priority = runCatching { MeshPriority.valueOf(o.optString("prio", MeshPriority.DIRECT.name)) }
+                    .getOrDefault(MeshPriority.DIRECT),
+                expiresAtMs = o.optLong("exp", 0L),
+                senderKind = runCatching { SenderKind.valueOf(o.optString("skind", SenderKind.HUMAN.name)) }
+                    .getOrDefault(SenderKind.HUMAN),
+                signatureB64 = o.optString("sig", ""),
+                signerPubKeyB64 = o.optString("pub", "")
             )
+            if (pkt.exceedsSizeCap()) return null
+            if (pkt.isExpired()) return null
             // Verify payload digest if sender provided one
             if (pkt.payloadDigest.isNotBlank()) {
                 val actual = MeshSecurityAndGeo.sha256Hex(pkt.payload, pkt.payloadDigest.length)
@@ -228,7 +266,7 @@ class OfflineMeshEngine(
                 put("blackboard", bbArr)
                 put("ts", System.currentTimeMillis())
             }.toString(2)
-            outFile.writeText(json, Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(outFile, json, Charsets.UTF_8).getOrThrow()
             return outFile
         }
 
@@ -292,12 +330,16 @@ class OfflineMeshEngine(
         _state.value = _state.value.copy(
             signingEnabled = sharedPassphrase.isNotBlank(),
             lastPacketNote = if (sharedPassphrase.isNotBlank()) {
-                "Relay HMAC-SHA256 signing ON"
+                "Relay HMAC-SHA256 + AES-256-GCM ON"
             } else {
-                "Open neighbor mode (unsigned local mesh)"
+                "Private-by-default (capability beacons only; no plaintext payloads)"
             }
         )
     }
+
+    fun getSharedPassphrase(): String = sharedPassphrase
+
+    fun currentAnonNodeId(): String = MeshPrivacyGuard.rotateAnonNodeId(localPeerId)
 
     fun canBroadcastBeacon(
         nowMs: Long = System.currentTimeMillis(),
@@ -314,6 +356,13 @@ class OfflineMeshEngine(
         if (packet.fromPeerId == localPeerId) return false
         if (packet.ttl <= 0) {
             _state.value = _state.value.copy(packetsDroppedTtl = _state.value.packetsDroppedTtl + 1)
+            return false
+        }
+        if (packet.isExpired() || packet.exceedsSizeCap()) {
+            _state.value = _state.value.copy(
+                packetsDroppedIntegrity = _state.value.packetsDroppedIntegrity + 1,
+                lastPacketNote = "Dropped expired/oversized frame from ${packet.fromLabel}"
+            )
             return false
         }
         val key = sharedPassphrase
@@ -371,6 +420,17 @@ class OfflineMeshEngine(
         return true
     }
 
+    /** Merges a peer discovered by an optional add-on transport (e.g. Freeinternet dongle LAN) into the unified table. */
+    @Synchronized
+    fun mergeExternalPeer(peer: MeshPeer) {
+        if (peer.peerId.isBlank() || peer.peerId == localPeerId) return
+        val cur = _state.value
+        val existing = cur.peers.filterNot { it.peerId == peer.peerId }
+        _state.value = cur.copy(
+            peers = (listOf(peer) + existing).take(24)
+        )
+    }
+
     /** Records an acoustic BFSK packet received through AcousticModemEngine into the unified mesh. */
     fun ingestAcousticPayload(text: String, nexusHash: String = "acoust", swarmOrderR: Float = 0.5f): Boolean {
         val pkt = MeshPacket(
@@ -385,7 +445,12 @@ class OfflineMeshEngine(
         return ingestPacket(pkt, "Speaker/Mic")
     }
 
-    fun startLanMesh(onPacket: (MeshPacket) -> Unit) {
+    fun startLanMesh(
+        onPacket: (MeshPacket) -> Unit,
+        onRawHeard: (peerId: String, text: String, senderIp: String) -> Unit = { _, _, _ -> },
+        onDonglePeerHandshake: (peerId: String, label: String, senderIp: String) -> Unit = { _, _, _ -> },
+        onGibberLinkFrame: (frame: GibberLinkProtocol.Frame, senderIp: String) -> Unit = { _, _ -> }
+    ) {
         if (rxRunning) return
         rxRunning = true
         refreshInterfaces()
@@ -405,9 +470,59 @@ class OfflineMeshEngine(
                 while (rxRunning) {
                     val dp = DatagramPacket(buf, buf.size)
                     sock.receive(dp)
-                    val raw = String(dp.data, 0, dp.length, Charsets.UTF_8)
-                    val pkt = decodePacketJson(raw, MeshTransport.LAN_UDP.label, sharedPassphrase) ?: continue
+                    val rawWire = String(dp.data, 0, dp.length, Charsets.UTF_8)
                     val senderIp = dp.address?.hostAddress ?: "LAN"
+                    val raw = if (MeshPrivacyGuard.isEncryptedEnvelope(rawWire)) {
+                        when (val u = MeshAutoCipherEngine.unwrapInbound(rawWire, sharedPassphrase)) {
+                            is MeshAutoCipherEngine.UnwrapResult.Decrypted -> u.plaintext
+                            is MeshAutoCipherEngine.UnwrapResult.OpenMetadata -> u.plaintext
+                            is MeshAutoCipherEngine.UnwrapResult.Rejected -> continue
+                        }
+                    } else {
+                        rawWire
+                    }
+                    val heard = NexusMicProtocol.parseHeardPacket(raw)
+                    if (heard != null) {
+                        val (heardNodeId, rawHeardText) = heard
+                        val anonSelf = currentAnonNodeId()
+                        if (heardNodeId != localPeerId && heardNodeId != anonSelf) {
+                            val decodedText = if (MeshPrivacyGuard.isEncryptedEnvelope(rawHeardText)) {
+                                MeshPrivacyGuard.decryptPayload(rawHeardText, sharedPassphrase) ?: continue
+                            } else {
+                                rawHeardText
+                            }
+                            onRawHeard(heardNodeId, decodedText, senderIp)
+                        }
+                        continue
+                    }
+                    val hs = DongleHandshakeProtocol.parseHandshake(raw)
+                    if (hs != null) {
+                        val anonSelf = currentAnonNodeId()
+                        if (hs.nodeId != localPeerId && hs.nodeId != anonSelf) {
+                            onDonglePeerHandshake(hs.nodeId, hs.label, senderIp)
+                            if (!hs.isAck && dp.address != null) {
+                                val ackBytes = DongleHandshakeProtocol.formatAck(
+                                    anonSelf,
+                                    MeshPrivacyGuard.BROADCAST_NAME,
+                                    MeshPrivacyGuard.CapabilityMetadata().toCompactTag()
+                                ).toByteArray(Charsets.UTF_8)
+                                runCatching {
+                                    sock.send(DatagramPacket(ackBytes, ackBytes.size, dp.address, dp.port))
+                                }
+                            }
+                        }
+                        continue
+                    }
+                    if (raw.startsWith("${GibberLinkProtocol.MAGIC}|") || raw.startsWith("${GibberLinkProtocol.COMPACT_MAGIC}|")) {
+                        val glFrame = GibberLinkProtocol.decodeAnyFrame(raw, sharedPassphrase)
+                        val anonSelf = currentAnonNodeId()
+                        val selfSuffix = anonSelf.removePrefix("anon-").take(6)
+                        if (glFrame != null && glFrame.anonNodeId != anonSelf && !glFrame.anonNodeId.endsWith(selfSuffix)) {
+                            onGibberLinkFrame(glFrame, senderIp)
+                        }
+                        continue
+                    }
+                    val pkt = decodePacketJson(raw, MeshTransport.LAN_UDP.label, sharedPassphrase) ?: continue
                     if (ingestPacket(pkt, senderIp)) {
                         onPacket(pkt)
                     }
@@ -444,20 +559,29 @@ class OfflineMeshEngine(
         geohash: String = "",
         parentHash: String = "",
         ttl: Int = MeshPacket.DEFAULT_TTL,
+        includeLocation: Boolean = false,
+        allowPlaintextPayload: Boolean = false,
         onComplete: (Boolean) -> Unit = {}
     ) {
         lastBeaconSentMs = System.currentTimeMillis()
+        val anonId = currentAnonNodeId()
+        val safePayload = when {
+            sharedPassphrase.isNotBlank() && payload.isNotBlank() ->
+                MeshPrivacyGuard.encryptPayload(payload, sharedPassphrase) ?: MeshPrivacyGuard.CapabilityMetadata().toCompactTag()
+            allowPlaintextPayload -> payload
+            else -> MeshPrivacyGuard.CapabilityMetadata().toCompactTag()
+        }
         val pkt = MeshPacket(
             id = UUID.randomUUID().toString().take(12),
-            fromPeerId = localPeerId,
-            fromLabel = localLabel,
+            fromPeerId = anonId,
+            fromLabel = MeshPrivacyGuard.BROADCAST_NAME,
             transport = MeshTransport.LAN_UDP.label,
-            payload = payload,
+            payload = safePayload,
             nexusHash = nexusHash,
             swarmOrderR = swarmOrderR,
             parentHash = parentHash,
             ttl = ttl.coerceIn(1, 4),
-            geohash = geohash.take(4) // coarse privacy cell only
+            geohash = if (includeLocation) geohash.take(4) else ""
         )
         synchronized(this) { seenIds.add(pkt.id) }
         val bytes = encodePacketJson(pkt, sharedPassphrase).toByteArray(Charsets.UTF_8)
@@ -472,23 +596,146 @@ class OfflineMeshEngine(
                 ok = true
                 val txPulse = MeshPacketPulse(
                     id = "tx_${pkt.id}",
-                    fromPeerId = localPeerId,
+                    fromPeerId = anonId,
                     toPeerId = "*",
                     transport = MeshTransport.LAN_UDP.label,
                     direction = "TX",
-                    label = payload.take(28),
+                    label = MeshPrivacyGuard.BROADCAST_NAME,
                     timestampMs = System.currentTimeMillis()
                 )
                 val cur = _state.value
                 _state.value = cur.copy(
                     recentPulses = (listOf(txPulse) + cur.recentPulses).take(16),
                     packetsSent = cur.packetsSent + 1,
-                    lastPacketNote = "Broadcast LAN :$udpPort (#$nexusHash)"
+                    lastPacketNote = "Broadcast ${MeshPrivacyGuard.BROADCAST_NAME} :$udpPort (#$nexusHash)"
                 )
             } catch (t: Throwable) {
                 _state.value = _state.value.copy(
                     lastPacketNote = "LAN TX error: ${t.message ?: "no local Wi-Fi/hotspot"}"
                 )
+            } finally {
+                onComplete(ok)
+            }
+        }
+    }
+
+    /**
+     * Broadcasts `NEXUS_HEARD|anonNodeId|payload` on UDP :47470.
+     * Private by default: refuses plaintext broadcast unless [allowPlaintextBroadcast] is true
+     * or a shared passphrase encrypts the payload with AES-256-GCM (`ENC1:...`).
+     */
+    fun broadcastRawHeardPacket(
+        text: String,
+        nodeId: String = currentAnonNodeId(),
+        allowPlaintextBroadcast: Boolean = false,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        val encBody = if (sharedPassphrase.isNotBlank()) {
+            MeshPrivacyGuard.encryptPayload(text, sharedPassphrase)
+        } else null
+        if (encBody == null && !allowPlaintextBroadcast) {
+            onComplete(false)
+            return
+        }
+        val wireBody = encBody ?: text
+        val anonId = MeshPrivacyGuard.rotateAnonNodeId(nodeId)
+        val wire = NexusMicProtocol.formatHeardPacket(anonId, wireBody)
+        val bytes = wire.toByteArray(Charsets.UTF_8)
+        thread(start = true, isDaemon = true, name = "NexusHeardTx") {
+            var ok = false
+            try {
+                DatagramSocket().use { sock ->
+                    sock.broadcast = true
+                    val bcast = InetAddress.getByName("255.255.255.255")
+                    sock.send(DatagramPacket(bytes, bytes.size, bcast, udpPort))
+                }
+                ok = true
+                val cur = _state.value
+                val txPulse = MeshPacketPulse(
+                    id = "heard_${System.currentTimeMillis()}",
+                    fromPeerId = anonId,
+                    toPeerId = "*",
+                    transport = MeshTransport.LAN_UDP.label,
+                    direction = "TX",
+                    label = if (encBody != null) "ENC1 heard" else "opt-in heard",
+                    timestampMs = System.currentTimeMillis()
+                )
+                _state.value = cur.copy(
+                    recentPulses = (listOf(txPulse) + cur.recentPulses).take(16),
+                    packetsSent = cur.packetsSent + 1,
+                    lastPacketNote = if (encBody != null) "TX encrypted :$udpPort" else "TX opt-in :$udpPort"
+                )
+            } catch (t: Throwable) {
+                _state.value = _state.value.copy(
+                    lastPacketNote = "Heard TX error: ${t.message ?: "no local Wi-Fi/hotspot"}"
+                )
+            } finally {
+                onComplete(ok)
+            }
+        }
+    }
+
+    /**
+     * Synchronous best-effort UDP :47470 broadcast routed through [MeshAutoCipherEngine]:
+     * automatically encrypts when keyed, allows only PII-free open metadata when unkeyed,
+     * and refuses unkeyed private plaintext.
+     */
+    fun trySendRawBlocking(rawPayload: String): Boolean {
+        val wire = when (val wrapped = MeshAutoCipherEngine.wrapOutbound(rawPayload, sharedPassphrase)) {
+            is MeshAutoCipherEngine.WrapResult.Encrypted -> wrapped.wirePayload
+            is MeshAutoCipherEngine.WrapResult.OpenMetadata -> wrapped.wirePayload
+            is MeshAutoCipherEngine.WrapResult.RefusedUnkeyed -> {
+                _state.value = _state.value.copy(lastPacketNote = wrapped.reason)
+                return false
+            }
+        }
+        val bytes = wire.toByteArray(Charsets.UTF_8)
+        return runCatching {
+            DatagramSocket().use { sock ->
+                sock.broadcast = true
+                val bcast = InetAddress.getByName("255.255.255.255")
+                sock.send(DatagramPacket(bytes, bytes.size, bcast, udpPort))
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Broadcasts a privacy-checked GibberLink (`GL1`/`GLC`) frame over UDP :47470.
+     * Blocks unencrypted `TRANSLATE`/`DATA` frames and any frame containing personal info.
+     */
+    fun sendGibberLinkFrame(rawFrame: String, onComplete: (Boolean) -> Unit = {}) {
+        if (!GibberLinkProtocol.isSafeForMeshBroadcast(rawFrame)) {
+            onComplete(false)
+            return
+        }
+        val bytes = rawFrame.toByteArray(Charsets.UTF_8)
+        thread(start = true, isDaemon = true, name = "NexusGibberLinkTx") {
+            var ok = false
+            try {
+                DatagramSocket().use { sock ->
+                    sock.broadcast = true
+                    val bcast = InetAddress.getByName("255.255.255.255")
+                    sock.send(DatagramPacket(bytes, bytes.size, bcast, udpPort))
+                }
+                ok = true
+                val cur = _state.value
+                val txPulse = MeshPacketPulse(
+                    id = "gl_${System.currentTimeMillis()}",
+                    fromPeerId = currentAnonNodeId(),
+                    toPeerId = "*",
+                    transport = MeshTransport.LAN_UDP.label,
+                    direction = "TX",
+                    label = "GibberLink",
+                    timestampMs = System.currentTimeMillis()
+                )
+                _state.value = cur.copy(
+                    recentPulses = (listOf(txPulse) + cur.recentPulses).take(16),
+                    packetsSent = cur.packetsSent + 1,
+                    lastPacketNote = "TX GibberLink :$udpPort"
+                )
+            } catch (_: Throwable) {
+                ok = false
             } finally {
                 onComplete(ok)
             }

@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.PhoneForwarded
 import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.PhoneForwarded
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -240,7 +240,7 @@ fun MeshDialPadCard(
                     },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("dial_system_phone_button")
                 ) {
-                    Icon(Icons.Filled.PhoneForwarded, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.AutoMirrored.Filled.PhoneForwarded, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Phone App", maxLines = 1, style = MaterialTheme.typography.labelSmall)
                 }

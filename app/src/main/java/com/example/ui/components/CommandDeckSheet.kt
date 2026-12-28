@@ -8,11 +8,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -295,7 +297,7 @@ fun CommandDeckSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 640.dp)
+                .fillMaxHeight(0.94f)
         ) {
             Row(
                 modifier = Modifier
@@ -325,6 +327,11 @@ fun CommandDeckSheet(
                 }
             }
 
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
             when (CommandDeckTab.entries[selectedTabIndex]) {
                 CommandDeckTab.HUB -> HubOverviewPane(
                     modelCount = modelCount,
@@ -585,6 +592,7 @@ fun CommandDeckSheet(
                     onToggleAmbientHum = onToggleAmbientHum,
                     onTestVoice = onTestVoice
                 )
+            }
             }
         }
     }

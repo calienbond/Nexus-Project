@@ -128,7 +128,7 @@ class HardwareMeshTelemetry(private val context: Context) {
                     put("ts", p.timestampMs)
                 })
             }
-            trailFile.writeText(arr.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(trailFile, arr.toString(), Charsets.UTF_8)
         }
     }
 

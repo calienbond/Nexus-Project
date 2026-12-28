@@ -129,7 +129,8 @@ object CustomEquationTuner {
         coherence: Float,
         loopDetected: Boolean,
         modelSizeMb: Long,
-        allowExtendedResponses: Boolean = false
+        allowExtendedResponses: Boolean = false,
+        rawUncappedStreaming: Boolean = false
     ): EvaluatedTuningEquations {
         val thermalScale = when (thermalLevel) {
             ThermalLevel.NORMAL -> 1.0f
@@ -165,8 +166,16 @@ object CustomEquationTuner {
 
         val temp = evalField(eq.temperatureExpr, 0.55f, 0.10f, 1.35f, "temp")
         val rp = evalField(eq.repeatPenaltyExpr, 1.10f, 1.02f, 1.30f, "repeat_penalty")
-        val maxTokCeiling = if (allowExtendedResponses) 4096f else 2048f
-        val maxTok = evalField(eq.maxTokensExpr, 512f, 128f, maxTokCeiling, "max_tokens").toInt()
+        val maxTokCeiling = when {
+            rawUncappedStreaming -> Float.MAX_VALUE
+            allowExtendedResponses -> 4096f
+            else -> 2048f
+        }
+        val maxTok = if (rawUncappedStreaming && eq.maxTokensExpr.isBlank()) {
+            OptInPipelineEngine.RAW_UNCAPPED_OUTPUT_SENTINEL
+        } else {
+            evalField(eq.maxTokensExpr, 512f, 128f, maxTokCeiling, "max_tokens").toInt()
+        }
 
         return EvaluatedTuningEquations(
             temperature = temp,
@@ -184,14 +193,16 @@ object CustomEquationTuner {
                 put("repeatPenaltyExpr", eq.repeatPenaltyExpr)
                 put("maxTokensExpr", eq.maxTokensExpr)
             }.toString()
-            File(context.filesDir, STORE_FILE).writeText(json, Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), json, Charsets.UTF_8)
         }
     }
 
     fun load(context: Context): CustomTuningEquations = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return CustomTuningEquations()
-        val o = JSONObject(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return CustomTuningEquations()
+        val o = JSONObject(raw)
         CustomTuningEquations(
             enabled = o.optBoolean("enabled", false),
             temperatureExpr = o.optString("temperatureExpr", CustomTuningEquations().temperatureExpr),

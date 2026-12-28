@@ -152,6 +152,128 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             neighborWifiEngine.sendRawSignalingBlocking(rawJson, targetIp)
         }
     )
+    val nexusMicListenerEngine = com.example.engine.NexusMicListenerEngine(
+        context = application,
+        nodeIdProvider = { offlineMeshEngine.state.value.localPeerId.ifBlank { "nexus_local" } },
+        onTranscriptAccepted = { entry -> handleLocalHeardTranscript(entry) }
+    )
+    val micListenerState: StateFlow<com.example.engine.NexusMicListenerState> = nexusMicListenerEngine.state
+    @Volatile
+    private var deviceIdentity: com.example.engine.DeviceSigningIdentity? = null
+    private val _optInPipelineState = MutableStateFlow(com.example.engine.OptInPipelineState())
+    val optInPipelineState: StateFlow<com.example.engine.OptInPipelineState> = _optInPipelineState.asStateFlow()
+    private val _computeShareState = MutableStateFlow(com.example.engine.ComputeShareState())
+    val computeShareState: StateFlow<com.example.engine.ComputeShareState> = _computeShareState.asStateFlow()
+    private val _watchdogCodecState = MutableStateFlow(com.example.engine.WatchdogCodecState())
+    val watchdogCodecState: StateFlow<com.example.engine.WatchdogCodecState> = _watchdogCodecState.asStateFlow()
+    private val _airGapState = MutableStateFlow(com.example.engine.AirGapAndStabilityState())
+    val airGapState: StateFlow<com.example.engine.AirGapAndStabilityState> = _airGapState.asStateFlow()
+    private val _inferenceCacheState = MutableStateFlow(com.example.engine.NetworkInferenceCacheState())
+    val inferenceCacheState: StateFlow<com.example.engine.NetworkInferenceCacheState> = _inferenceCacheState.asStateFlow()
+    private val _daughterTunnelState = MutableStateFlow(com.example.engine.DaughterTunnelState())
+    val daughterTunnelState: StateFlow<com.example.engine.DaughterTunnelState> = _daughterTunnelState.asStateFlow()
+    private val _homeMaximizerState = MutableStateFlow(com.example.engine.HomeMaximizerState())
+    val homeMaximizerState: StateFlow<com.example.engine.HomeMaximizerState> = _homeMaximizerState.asStateFlow()
+    private val _evolutionState = MutableStateFlow(com.example.engine.LoadOrderAndEvolutionState())
+    val evolutionState: StateFlow<com.example.engine.LoadOrderAndEvolutionState> = _evolutionState.asStateFlow()
+    private val _portal47880Running = MutableStateFlow(false)
+    val portal47880Running: StateFlow<Boolean> = _portal47880Running.asStateFlow()
+    private val localBrowserPortalServer = com.example.engine.LocalBrowserPortalServer {
+        val snap = com.example.engine.ConnectivityFabricEngine.evaluate(
+            com.example.engine.ConnectivityFabricInput(
+                lan47470Running = meshState.value.isLanMeshRunning,
+                lanPeerCount = meshState.value.peers.size,
+                udp47801Running = neighborWifiState.value.udp47801Running,
+                neighborPeerCount = neighborWifiState.value.peers.size,
+                dongleJoined = dongleState.value.isJoined,
+                portal47880Running = _portal47880Running.value,
+                daughterTunnelLinked = _daughterTunnelState.value.ownerConsentApproved &&
+                    _daughterTunnelState.value.peerConsentApproved,
+                shellSyncReady = true,
+                homePowerHostActive = _homeMaximizerState.value.dutyTier == com.example.engine.HostDutyTier.CHARGER_HOST,
+                computeShareEnabled = _computeShareState.value.shareComputeEnabled,
+                inferenceCacheEntries = _inferenceCacheState.value.entries.values.count { !it.tombstoned },
+                pirateRadioActive = _pirateRadioState.value.broadcastEnabled || _pirateRadioState.value.listenEnabled,
+                airGapped = _airGapState.value.airGap.airGapped
+            )
+        )
+        val modSummary = _watchdogCodecState.value.quarantineLane.take(10).map {
+            "${it.reason} (L${it.lamportSeq})"
+        }
+        com.example.engine.LocalBrowserPortalServer.PortalSnapshot(
+            nodeFingerprint = deviceIdentity?.keyFingerprint ?: "local-init",
+            activeTuneId = _daughterTunnelState.value.activeTune.profileId,
+            airGapped = _airGapState.value.airGap.airGapped,
+            fabricCount = snap.totalPathCount,
+            activeFabricCount = snap.activePathCount,
+            localModEventsSummary = modSummary
+        )
+    }
+    val micArrayBeamformerEngine = com.example.engine.MicArrayBeamformerEngine(
+        context = application,
+        onSignalFrame = { _, bfState ->
+            val cur = _optInPipelineState.value
+            if (cur.inputs.micArrayEnabled || cur.inputs.sensorSignalEnabled) {
+                _optInPipelineState.value = com.example.engine.OptInPipelineEngine.recordLocalSignal(
+                    state = cur,
+                    beamformerState = bfState,
+                    sensorEnergy = fieldSensors.value.normalizedEnergy
+                )
+            }
+        }
+    )
+    val beamformerState: StateFlow<com.example.engine.BeamformerState> = micArrayBeamformerEngine.state
+    val freeinternetDongleEngine = com.example.engine.FreeinternetDongleEngine(
+        context = application,
+        nodeIdProvider = { offlineMeshEngine.state.value.localPeerId.ifBlank { "nexus_local" } },
+        nodeLabelProvider = { com.example.engine.DongleLanSpec.BROADCAST_NETWORK_NAME },
+        onPeerDiscovered = { dp ->
+            offlineMeshEngine.mergeExternalPeer(
+                com.example.engine.MeshPeer(
+                    peerId = dp.peerId,
+                    label = dp.label,
+                    transport = dp.transportTag,
+                    endpoint = dp.ipAddress,
+                    nexusHash = _nexusState.value.fingerprintHash,
+                    swarmOrderR = _distanceLab.value.swarm.orderR,
+                    lastSeenMs = dp.lastSeenMs
+                )
+            )
+        },
+        onHeardReceived = { peerNodeId, heardText, senderIp ->
+            viewModelScope.launch {
+                if (!micListenerState.value.isMuted) {
+                    nexusMicListenerEngine.recordRemoteHeard(peerNodeId, heardText)
+                    feedHeardTranscriptIntoLocalContext(
+                        nodeId = peerNodeId,
+                        text = heardText,
+                        source = "DONGLE_RX ($senderIp)",
+                        entryTimestampMs = System.currentTimeMillis()
+                    )
+                }
+            }
+        },
+        passphraseProvider = { offlineMeshEngine.getSharedPassphrase() },
+        onGibberLinkReceived = { frame, senderIp ->
+            viewModelScope.launch {
+                handleIncomingGibberLinkFrame(frame, "DONGLE_LAN ($senderIp)")
+            }
+        }
+    )
+    val dongleState: StateFlow<com.example.engine.FreeinternetDongleState> = freeinternetDongleEngine.state
+
+    private val federationFile = java.io.File(application.filesDir, com.example.engine.OpenAiFederationStore.FILE_NAME)
+    private val _federationState = MutableStateFlow(
+        com.example.engine.OpenAiFederationState(
+            nodes = com.example.engine.OpenAiFederationStore.loadFromFile(federationFile)
+        )
+    )
+    val federationState: StateFlow<com.example.engine.OpenAiFederationState> = _federationState.asStateFlow()
+
+    private val gibberController = com.example.engine.GibberLinkSessionController()
+    private val _gibberSessionState = MutableStateFlow(gibberController.state)
+    val gibberSessionState: StateFlow<com.example.engine.GibberLinkSessionState> = _gibberSessionState.asStateFlow()
+    private var gibberStartedAcousticRx: Boolean = false
 
     private val defaultSessionId = "primary_router_session"
 
@@ -247,7 +369,21 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     private val _stationaryAiNodes = MutableStateFlow<List<com.example.engine.StationaryAiNode>>(emptyList())
     val stationaryAiNodes: StateFlow<List<com.example.engine.StationaryAiNode>> = _stationaryAiNodes.asStateFlow()
 
+    private val _freeBeingState = MutableStateFlow(com.example.engine.FreeBeingOverseerState())
+    val freeBeingState: StateFlow<com.example.engine.FreeBeingOverseerState> = _freeBeingState.asStateFlow()
+    private val incomingChunkBytes = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
+
+    private val _pirateRadioState = MutableStateFlow(com.example.engine.PirateRadioState())
+    val pirateRadioState: StateFlow<com.example.engine.PirateRadioState> = _pirateRadioState.asStateFlow()
+
+    private val _trainingConsentState = MutableStateFlow(com.example.engine.TrainingConsentState())
+    val trainingConsentState: StateFlow<com.example.engine.TrainingConsentState> = _trainingConsentState.asStateFlow()
+
+    private val _showTrainingConsentDialog = MutableStateFlow(false)
+    val showTrainingConsentDialog: StateFlow<Boolean> = _showTrainingConsentDialog.asStateFlow()
+
     private var watchdogJob: Job? = null
+    private var learningSyncJob: Job? = null
 
     val lastAutoTuneProfile: StateFlow<com.example.engine.DeviceAutoTuneProfile?> = engineManager.lastAutoTuneProfile
 
@@ -370,10 +506,58 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                 actionLog = com.example.engine.AgentActionBridge.loadActionLog(ctx)
             )
             _stationaryAiNodes.value = com.example.engine.AiStationaryNodeRegistry.load(ctx)
+            _freeBeingState.value = com.example.engine.FreeBeingOverseerEngine.load(ctx)
+            _pirateRadioState.value = com.example.engine.PirateRadioEngine.load(ctx)
+            deviceIdentity = com.example.engine.MeshIdentityEngine.loadOrCreate(deviceIdentityFile())
+            val loadedPipeline = com.example.engine.OptInPipelineEngine.loadFromFile(optInPipelineFile())
+            _optInPipelineState.value = loadedPipeline
+            micArrayBeamformerEngine.setSteeringAngle(loadedPipeline.persistentContext.beamformerAngleDeg)
+            micArrayBeamformerEngine.setMicSpacingCm(loadedPipeline.persistentContext.micSpacingCm)
+            _computeShareState.value = com.example.engine.MeshComputeShareEngine.loadFromFile(computeShareFile())
+            _watchdogCodecState.value = com.example.engine.WatchdogAutoCodecEngine.loadFromFile(
+                java.io.File(ctx.filesDir, com.example.engine.WatchdogAutoCodecEngine.STORE_FILE)
+            )
+            _airGapState.value = com.example.engine.AirGapAndStabilityEngine.loadFromFile(
+                java.io.File(ctx.filesDir, com.example.engine.AirGapAndStabilityEngine.STORE_FILE)
+            )
+            _inferenceCacheState.value = com.example.engine.NetworkInferenceCacheEngine.loadFromFile(
+                java.io.File(ctx.filesDir, com.example.engine.NetworkInferenceCacheEngine.STORE_FILE)
+            )
+            _daughterTunnelState.value = com.example.engine.DaughterTunnelAndAutoTuneEngine.loadFromFile(
+                java.io.File(ctx.filesDir, com.example.engine.DaughterTunnelAndAutoTuneEngine.STORE_FILE)
+            )
+            _homeMaximizerState.value = com.example.engine.HomeDeviceMaximizerEngine.loadFromFile(
+                java.io.File(ctx.filesDir, com.example.engine.HomeDeviceMaximizerEngine.STORE_FILE)
+            )
+            _evolutionState.value = com.example.engine.LoadOrderAndEvolutionEngine.load(ctx.filesDir)
+            val loadedConsent = com.example.engine.TrainingConsentAndSyncEngine.load(ctx)
+            _trainingConsentState.value = loadedConsent
+            if (!loadedConsent.hasSeenFirstLaunchPrompt) {
+                _showTrainingConsentDialog.value = true
+            }
             pushWallpaperState()
             logLiveEvent("Vessel online · all engines coupled")
             startNexusPulseLoop()
             startMeshWatchdogLoop()
+            startTenMinuteLearningSyncLoop()
+            startConstantStateOverseerLoop()
+            startLocalOneSecondContinuityCheck()
+            // Launch auto-init & paired reconnect ONLY when not Air-Gapped and for already-paired links
+            val wd = _watchdogState.value
+            val isAirGapped = _airGapState.value.airGap.airGapped
+            val hasPairedNodes = _commsState.value.friends.isNotEmpty() || _ringState.value.mirrors.isNotEmpty()
+            if (!isAirGapped && wd.enabled && wd.powerPrivacyMode != com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY && hasPairedNodes) {
+                if (wd.autoReconnectLan47470 && !meshState.value.isLanMeshRunning) {
+                    runCatching { toggleLanMesh() }
+                }
+                if (wd.autoReconnectWifi47801 && !neighborWifiState.value.udp47801Running) {
+                    runCatching { neighborWifiEngine.startUdp47801() }
+                }
+                logLiveEvent("Auto-reconnected opted-in paired mesh links")
+            }
+            if (isAirGapped) {
+                logLiveEvent("Restored in Air-Gap Sanctuary — all sockets & pulses muted.")
+            }
         }
         viewModelScope.launch {
             com.example.engine.FriendPingActionReceiver.decisions.collect { decision ->
@@ -432,6 +616,29 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                 lastPhase = rtc.phase
             }
         }
+        viewModelScope.launch {
+            com.example.service.OverseerRelayService.status.collect { relay ->
+                if (_freeBeingState.value.relayServiceEnabled != (relay.running && !relay.paused)) {
+                    _freeBeingState.value = com.example.engine.FreeBeingOverseerEngine.setRelayServiceEnabled(
+                        _freeBeingState.value,
+                        relay.running && !relay.paused
+                    )
+                }
+                pushWallpaperState()
+            }
+        }
+        viewModelScope.launch {
+            var lastSeenTick = 0
+            com.example.service.OverseerRelayService.tickEvents.collect { tick ->
+                if (tick > lastSeenTick) {
+                    lastSeenTick = tick
+                    val st = com.example.service.OverseerRelayService.status.value
+                    if (st.running && !st.paused && _freeBeingState.value.constantStateEnabled) {
+                        runSingleConstantStateOverseerTick()
+                    }
+                }
+            }
+        }
     }
 
     private fun logLiveEvent(line: String) {
@@ -444,6 +651,11 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         val dl = _distanceLab.value
         val v = voiceState.value
         val sensors = fieldSensors.value
+        val fb = _freeBeingState.value
+        val relay = com.example.service.OverseerRelayService.status.value
+        val totalPeers = (meshState.value.peers.size +
+            neighborWifiEngine.state.value.peers.size +
+            dongleState.value.knownPeers.size)
         VesselStateBridge.write(
             getApplication(),
             VesselWallpaperState(
@@ -455,7 +667,15 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                 voicePitch = v.pitch,
                 sensorEnergy = sensors.normalizedEnergy,
                 cymaticsEnabled = dl.cymaticsEnabled,
-                thermalLevel = _thermalProfile.value.level.name
+                thermalLevel = _thermalProfile.value.level.name,
+                overseerStep = fb.currentStep,
+                peerCount = totalPeers,
+                ratioR = fb.lastCalien.ratioR.toFloat().coerceIn(0f, 1f),
+                radioOnAir = _pirateRadioState.value.isOnAir,
+                isInferring = fb.isInferring,
+                relayActive = relay.running && !relay.paused,
+                distinctOmegaCount = fb.lastCalien.distinctOmegaCount.coerceIn(1, 32),
+                wallpaperMirrorEnabled = fb.wallpaperMirrorEnabled
             )
         )
     }
@@ -573,15 +793,1991 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             offlineMeshEngine.stopLanMesh()
             logLiveEvent("LAN/Hotspot UDP mesh paused")
         } else {
-            offlineMeshEngine.startLanMesh { pkt ->
-                viewModelScope.launch {
-                    handleIncomingMeshPacketForComms(pkt)
-                    recordBlackboard("mesh", "LAN ${pkt.fromLabel}: ${pkt.payload}", "Q4", 0.86f)
-                    emitVesselEvent("mesh", "Peer ${pkt.fromLabel} (${pkt.nexusHash}): ${pkt.payload}")
+            offlineMeshEngine.startLanMesh(
+                onPacket = { pkt ->
+                    viewModelScope.launch {
+                        handleIncomingMeshPacketForComms(pkt)
+                        recordBlackboard("mesh", "LAN ${pkt.fromLabel}: ${pkt.payload}", "Q4", 0.86f)
+                        emitVesselEvent("mesh", "Peer ${pkt.fromLabel} (${pkt.nexusHash}): ${pkt.payload}")
+                    }
+                },
+                onRawHeard = { peerNodeId, heardText, senderIp ->
+                    viewModelScope.launch {
+                        if (!micListenerState.value.isMuted) {
+                            nexusMicListenerEngine.recordRemoteHeard(peerNodeId, heardText)
+                            feedHeardTranscriptIntoLocalContext(
+                                nodeId = peerNodeId,
+                                text = heardText,
+                                source = "MESH_RX ($senderIp)",
+                                entryTimestampMs = System.currentTimeMillis()
+                            )
+                        }
+                    }
+                },
+                onDonglePeerHandshake = { peerId, label, senderIp ->
+                    if (com.example.engine.DongleDetectionHelper.isIpv4InDongleSubnet(senderIp)) {
+                        freeinternetDongleEngine.recordDiscoveredPeer(peerId, label, senderIp, 0L)
+                    } else {
+                        offlineMeshEngine.mergeExternalPeer(
+                            com.example.engine.MeshPeer(
+                                peerId = peerId,
+                                label = label,
+                                transport = com.example.engine.MeshTransport.LAN_UDP.label,
+                                endpoint = senderIp,
+                                nexusHash = _nexusState.value.fingerprintHash,
+                                swarmOrderR = _distanceLab.value.swarm.orderR,
+                                lastSeenMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                },
+                onGibberLinkFrame = { frame, senderIp ->
+                    viewModelScope.launch {
+                        handleIncomingGibberLinkFrame(frame, "LAN_UDP ($senderIp)")
+                    }
                 }
-            }
+            )
             logLiveEvent("LAN/Hotspot UDP mesh listening on :${meshState.value.udpPort}")
         }
+    }
+
+    fun scanFreeinternetDongleNow() {
+        freeinternetDongleEngine.refreshPresence(_watchdogState.value.powerPrivacyMode)
+        if (freeinternetDongleEngine.state.value.isJoined) {
+            freeinternetDongleEngine.triggerScanIfJoined(_watchdogState.value.powerPrivacyMode, force = true)
+            _snackbars.tryEmit("Scanning optional Freeinternet LAN (192.168.1.200–254 + .100)…")
+        } else {
+            _snackbars.tryEmit("Freeinternet dongle not joined — path stays dormant.")
+        }
+    }
+
+    fun setMicShareTranscriptsOverMesh(enabled: Boolean) {
+        nexusMicListenerEngine.setShareTranscriptsOverMesh(enabled)
+        _snackbars.tryEmit(
+            if (enabled) {
+                if (offlineMeshEngine.getSharedPassphrase().isNotBlank()) {
+                    "Mic broadcast opt-in ON (AES-256-GCM encrypted)."
+                } else {
+                    "Mic broadcast opt-in ON (WARNING: unencrypted until a mesh passphrase is set)."
+                }
+            } else {
+                "Mic transcripts kept private on-device (default)."
+            }
+        )
+    }
+
+    fun flushDongleStoreForwardQueue() {
+        val allowPlain = micListenerState.value.shareTranscriptsOverMesh
+        val passphrase = offlineMeshEngine.getSharedPassphrase()
+        freeinternetDongleEngine.flushQueue { msg ->
+            when (msg.kind) {
+                "HEARD" -> {
+                    if (!allowPlain) return@flushQueue false
+                    val enc = com.example.engine.MeshPrivacyGuard.encryptPayload(msg.payload, passphrase)
+                    if (enc == null && !allowPlain) return@flushQueue false
+                    val anonId = com.example.engine.MeshPrivacyGuard.rotateAnonNodeId(msg.nodeId)
+                    offlineMeshEngine.trySendRawBlocking(
+                        com.example.engine.NexusMicProtocol.formatHeardPacket(anonId, enc ?: msg.payload)
+                    )
+                }
+                "GL1", "GLC" -> {
+                    if (!com.example.engine.GibberLinkProtocol.isSafeForMeshBroadcast(msg.payload)) return@flushQueue false
+                    offlineMeshEngine.trySendRawBlocking(msg.payload)
+                }
+                else -> offlineMeshEngine.trySendRawBlocking(msg.payload)
+            }
+        }
+    }
+
+    fun addFederationNode(
+        label: String,
+        modelFamily: String,
+        protocol: com.example.engine.OpenAiNodeProtocol,
+        baseUrl: String,
+        modelId: String
+    ) {
+        val validUrl = com.example.engine.OpenAiFederationStore.normalizeAndValidateBaseUrl(baseUrl)
+        if (validUrl == null) {
+            _snackbars.tryEmit("Invalid endpoint URL — use http:// or https://")
+            return
+        }
+        val cur = _federationState.value
+        val existingIdx = cur.nodes.indexOfFirst { it.baseUrl == validUrl && it.protocol == protocol }
+        val node = com.example.engine.OpenAiFederationNode(
+            id = if (existingIdx >= 0) cur.nodes[existingIdx].id else "ai_${UUID.randomUUID().toString().take(8)}",
+            label = label.trim().ifBlank { "Open AI Node" },
+            modelFamily = modelFamily.trim().ifBlank { "Open-Weights" },
+            protocol = protocol,
+            baseUrl = validUrl,
+            modelId = modelId.trim(),
+            supportsGibberLink = protocol != com.example.engine.OpenAiNodeProtocol.LIBRE_TRANSLATE
+        )
+        val updated = if (existingIdx >= 0) {
+            cur.nodes.toMutableList().apply { set(existingIdx, node) }
+        } else {
+            cur.nodes + node
+        }
+        com.example.engine.OpenAiFederationStore.saveToFile(federationFile, updated)
+        _federationState.value = cur.copy(nodes = updated)
+        _snackbars.tryEmit("Saved ${node.label} (Standby — tap Ping to check).")
+    }
+
+    fun pingFederationNode(nodeId: String) {
+        val node = _federationState.value.nodes.firstOrNull { it.id == nodeId } ?: return
+        viewModelScope.launch {
+            val (status, note) = withContext(Dispatchers.IO) {
+                com.example.engine.OpenAiFederationStore.pingNode(node)
+            }
+            val now = System.currentTimeMillis()
+            val updated = _federationState.value.nodes.map {
+                if (it.id == nodeId) it.copy(status = status, lastCheckedMs = now, lastNote = note) else it
+            }
+            _federationState.value = _federationState.value.copy(nodes = updated)
+            _snackbars.tryEmit("${node.label}: ${status.label}")
+        }
+    }
+
+    fun removeFederationNode(nodeId: String) {
+        val updated = _federationState.value.nodes.filterNot { it.id == nodeId }
+        com.example.engine.OpenAiFederationStore.saveToFile(federationFile, updated)
+        _federationState.value = _federationState.value.copy(nodes = updated)
+    }
+
+    fun setGibberLanguages(source: com.example.engine.SupportedLanguage, target: com.example.engine.SupportedLanguage) {
+        _gibberSessionState.value = gibberController.updateLanguages(source, target)
+    }
+
+    fun toggleGibberLinkMode() {
+        val cur = gibberController.state
+        if (cur.enabled || cur.phase != com.example.engine.GibberLinkSessionPhase.OFF) {
+            hardStopGibberLinkToVoiceText()
+            return
+        }
+        val muted = micListenerState.value.isMuted
+        val next = gibberController.enableListening(
+            sourceLang = cur.sourceLang,
+            targetLang = cur.targetLang,
+            powerMode = _watchdogState.value.powerPrivacyMode,
+            isMicMuted = muted
+        )
+        _gibberSessionState.value = next
+        if (muted) {
+            _snackbars.tryEmit("Mic is hard-muted — unmute first to enable GibberLink audio.")
+            return
+        }
+        if (!acousticModem.value.isListening) {
+            gibberStartedAcousticRx = true
+            toggleAcousticListening()
+        }
+        logLiveEvent("GibberLink mode enabled (${next.phase.label})")
+        _snackbars.tryEmit("GibberLink listening for peer AI (human Stop button always active).")
+    }
+
+    fun hardStopGibberLinkToVoiceText() {
+        val (next, byeFrame) = gibberController.hardStopToVoiceText(offlineMeshEngine.currentAnonNodeId())
+        _gibberSessionState.value = next
+        if (byeFrame != null && !micListenerState.value.isMuted) {
+            dispatchGibberFrameAcrossPaths(meshFrame = byeFrame, compactFrame = byeFrame, allowQueue = false)
+        }
+        if (gibberStartedAcousticRx && acousticModem.value.isListening) {
+            acousticModemEngine.stopListening()
+            gibberStartedAcousticRx = false
+        }
+        logLiveEvent("GibberLink stopped — returned to normal voice/text")
+        _snackbars.tryEmit("GibberLink off — back to normal voice/text.")
+    }
+
+    fun sendGibberLinkOffer() {
+        if (micListenerState.value.isMuted) {
+            _snackbars.tryEmit("Mic is hard-muted — unmute to send GibberLink handshake.")
+            return
+        }
+        val seq = gibberController.nextSeq()
+        val anonId = offlineMeshEngine.currentAnonNodeId()
+        val src = gibberController.state.sourceLang
+        val dst = gibberController.state.targetLang
+        val pref = if (src == com.example.engine.SupportedLanguage.AUTO) "en" else src.code
+        val meshFrame = com.example.engine.GibberLinkProtocol.buildOfferHandshake(anonId, pref, seq = seq)
+        val compactFrame = com.example.engine.GibberLinkProtocol.buildCompactOfferHandshake(anonId, pref, dst.code, seq = seq)
+        _gibberSessionState.value = gibberController.recordOfferSent(seq, meshFrame, compactFrame)
+        _federationState.value = _federationState.value.copy(
+            lastGibberFrame = compactFrame,
+            lastGibberNote = "Sent compact OFFER #$seq (${compactFrame.toByteArray(Charsets.UTF_8).size}B) + mesh GL1 capability offer."
+        )
+        dispatchGibberFrameAcrossPaths(meshFrame = meshFrame, compactFrame = compactFrame, allowQueue = true)
+    }
+
+    private fun dispatchGibberFrameAcrossPaths(
+        meshFrame: String?,
+        compactFrame: String?,
+        allowQueue: Boolean
+    ) {
+        if (!compactFrame.isNullOrBlank() && !micListenerState.value.isMuted) {
+            transmitAcousticSignal(compactFrame)
+        }
+        if (!meshFrame.isNullOrBlank() && com.example.engine.GibberLinkProtocol.isSafeForMeshBroadcast(meshFrame)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val dongleOk = runCatching { freeinternetDongleEngine.sendGibberLinkOverDongle(meshFrame) }.getOrDefault(false)
+                offlineMeshEngine.sendGibberLinkFrame(meshFrame) { lanOk ->
+                    if (!dongleOk && !lanOk && allowQueue) {
+                        val tag = if (meshFrame.startsWith("GLC|")) "GLC" else "GL1"
+                        freeinternetDongleEngine.enqueueForLaterDelivery(
+                            kind = tag,
+                            payload = meshFrame,
+                            nodeId = offlineMeshEngine.currentAnonNodeId()
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingGibberLinkFrame(frame: com.example.engine.GibberLinkProtocol.Frame, transport: String) {
+        val reaction = gibberController.onPeerFrameReceived(
+            frame = frame,
+            localNodeSeed = offlineMeshEngine.currentAnonNodeId(),
+            transport = transport,
+            isMicMuted = micListenerState.value.isMuted
+        )
+        _gibberSessionState.value = reaction.state
+        if (reaction.shouldTransmitReply && !micListenerState.value.isMuted) {
+            dispatchGibberFrameAcrossPaths(
+                meshFrame = reaction.replyMeshFrame,
+                compactFrame = if (transport.startsWith("ACOUSTIC")) reaction.replyCompactFrame else null,
+                allowQueue = false
+            )
+        }
+        if (frame.mode == com.example.engine.GibberLinkProtocol.Mode.TRANSLATE && !frame.encrypted) {
+            _federationState.value = _federationState.value.copy(
+                lastGibberFrame = frame.payload,
+                lastGibberNote = "RX GibberLink ${frame.langPair} from ${frame.anonNodeId} via $transport."
+            )
+        }
+        logLiveEvent("GibberLink RX ${frame.mode.code} from ${frame.anonNodeId} ($transport)")
+    }
+
+    fun translateOffline(
+        text: String,
+        source: com.example.engine.SupportedLanguage,
+        target: com.example.engine.SupportedLanguage
+    ) {
+        _gibberSessionState.value = gibberController.markTranslating("Translating offline (${source.code}→${target.code})…")
+        val res = com.example.engine.UniversalTranslatorEngine.translateOffline(
+            text = text,
+            source = source,
+            target = target,
+            nodeIdSeed = offlineMeshEngine.currentAnonNodeId(),
+            passphrase = offlineMeshEngine.getSharedPassphrase(),
+            seq = gibberController.nextSeq()
+        )
+        _gibberSessionState.value = gibberController.finishTranslation(res)
+        _federationState.value = _federationState.value.copy(
+            lastTranslation = res,
+            lastGibberFrame = res.compactAcousticFrame.ifBlank { res.gibberLinkFrame },
+            lastGibberNote = if (res.offlineUnavailable) res.fallbackNote else "Translated via ${res.method}."
+        )
+        if (res.offlineUnavailable) {
+            _snackbars.tryEmit("Translation unavailable offline — original text kept (no cloud API).")
+        }
+    }
+
+    fun askLocalGgufTranslate(
+        text: String,
+        source: com.example.engine.SupportedLanguage,
+        target: com.example.engine.SupportedLanguage
+    ) {
+        val prompt = com.example.engine.UniversalTranslatorEngine.buildLocalGgufTranslationPrompt(text, source, target)
+        _gibberSessionState.value = gibberController.markTranslating("Sent to local GGUF (${source.code}→${target.code})…")
+        sendChatPrompt(prompt)
+        _snackbars.tryEmit("Sent translation prompt to local GGUF chat.")
+    }
+
+    fun transmitGibberFrame(frame: String) {
+        val clean = frame.trim()
+        if (clean.isEmpty()) return
+        if (micListenerState.value.isMuted) {
+            _snackbars.tryEmit("Mic is hard-muted — unmute before acoustic TX.")
+            return
+        }
+        val compact = if (clean.toByteArray(Charsets.UTF_8).size <= com.example.engine.GibberLinkProtocol.MAX_ACOUSTIC_BYTES) {
+            clean
+        } else {
+            com.example.engine.GibberLinkProtocol.encodeCompactAcousticFrame(
+                mode = com.example.engine.GibberLinkProtocol.Mode.TRANSLATE,
+                nodeIdSeed = offlineMeshEngine.currentAnonNodeId(),
+                langPair = "${gibberController.state.sourceLang.code}>${gibberController.state.targetLang.code}",
+                payload = clean,
+                seq = gibberController.nextSeq()
+            )
+        }
+        _federationState.value = _federationState.value.copy(
+            lastGibberFrame = compact,
+            lastGibberNote = "Transmitting compact acoustic frame (${compact.toByteArray(Charsets.UTF_8).size}B ≤ 48B)…"
+        )
+        transmitAcousticSignal(compact)
+    }
+
+    fun sendGibberFrameOverMesh(frame: String) {
+        if (!com.example.engine.GibberLinkProtocol.isSafeForMeshBroadcast(frame)) {
+            _snackbars.tryEmit("Blocked plaintext broadcast — set a mesh passphrase first.")
+            return
+        }
+        dispatchGibberFrameAcrossPaths(meshFrame = frame, compactFrame = null, allowQueue = true)
+        _snackbars.tryEmit("Sent encrypted GibberLink frame over mesh / dongle (or queued).")
+    }
+
+    fun enableMicListener() {
+        nexusMicListenerEngine.enableListening()
+        if (nexusMicListenerEngine.state.value.isEnabled) {
+            logLiveEvent("Mic listener ENABLED (offline-preferred SpeechRecognizer)")
+        }
+    }
+
+    fun pauseMicListener() {
+        nexusMicListenerEngine.pauseListening()
+        logLiveEvent("Mic listener paused")
+    }
+
+    fun hardStopMuteMicListener() {
+        nexusMicListenerEngine.hardStopMute()
+        micArrayBeamformerEngine.hardStop()
+        voiceChannelEngine.stopListening()
+        voiceChannelEngine.stopSpeaking()
+        pendingOverseerVoiceSpeak = false
+        if (gibberController.state.enabled || gibberController.state.phase != com.example.engine.GibberLinkSessionPhase.OFF) {
+            hardStopGibberLinkToVoiceText()
+        }
+        if (_pirateRadioState.value.broadcastEnabled || _pirateRadioState.value.isOnAir) {
+            hardStopPirateRadio()
+        }
+        logLiveEvent("Hard Stop: mic, beamformer, STT, TTS & broadcasts stopped")
+        _snackbars.tryEmit("Hard Stop: mic, beamformer, voice & broadcasts stopped.")
+    }
+
+    fun onMicListenerPermissionDenied() {
+        nexusMicListenerEngine.markPermissionDenied()
+        _snackbars.tryEmit("RECORD_AUDIO denied — grant microphone permission in Android Settings to listen offline.")
+    }
+
+    private fun optInPipelineFile(): java.io.File =
+        java.io.File(getApplication<Application>().filesDir, com.example.engine.OptInPipelineEngine.STORE_FILE)
+
+    private fun computeShareFile(): java.io.File =
+        java.io.File(getApplication<Application>().filesDir, com.example.engine.MeshComputeShareEngine.STORE_FILE)
+
+    private fun deviceIdentityFile(): java.io.File =
+        java.io.File(getApplication<Application>().filesDir, com.example.engine.MeshIdentityEngine.STORE_FILE)
+
+    private fun ensureDeviceIdentity(): com.example.engine.DeviceSigningIdentity =
+        deviceIdentity ?: com.example.engine.MeshIdentityEngine.loadOrCreate(deviceIdentityFile()).also {
+            deviceIdentity = it
+        }
+
+    fun updateOptInPipelineInputs(inputs: com.example.engine.OptInInputSwitches) {
+        val next = com.example.engine.OptInPipelineEngine.updateInputSwitches(_optInPipelineState.value, inputs)
+        _optInPipelineState.value = next
+        if (!inputs.micArrayEnabled && beamformerState.value.isRunning) {
+            micArrayBeamformerEngine.hardStop()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.OptInPipelineEngine.saveToFile(optInPipelineFile(), next)
+        }
+    }
+
+    fun runOptInPipelinePreCheck() {
+        refreshThermalProfile()
+        val freedomNow = currentFreedomState(isGenerating = false)
+        val (next, report) = com.example.engine.OptInPipelineEngine.runPreRecursionChecks(
+            state = _optInPipelineState.value,
+            availableRamMb = ramTelemetry.value.availableMb,
+            thermalLevel = _thermalProfile.value.level.name,
+            batteryPrivacyMode = _watchdogState.value.powerPrivacyMode == com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY,
+            requestedDepth = 1,
+            maxDepth = freedomNow.domains.buildDepthCap,
+            estimatedContextTokens = (_contextSpine.value.lastHandoffSummary.length / 4).coerceAtLeast(64),
+            stateHash = _contextSpine.value.stateHash
+        )
+        _optInPipelineState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.OptInPipelineEngine.saveToFile(optInPipelineFile(), next)
+        }
+        _snackbars.tryEmit(report.reason)
+    }
+
+    fun approvePipelineMeshShare() {
+        val passphrase = offlineMeshEngine.getSharedPassphrase()
+        val (next, wrapResult) = com.example.engine.OptInPipelineEngine.approveMeshShare(
+            state = _optInPipelineState.value,
+            passphrase = passphrase
+        )
+        _optInPipelineState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.OptInPipelineEngine.saveToFile(optInPipelineFile(), next)
+            when (wrapResult) {
+                is com.example.engine.MeshAutoCipherEngine.WrapResult.Encrypted -> {
+                    val sent = offlineMeshEngine.trySendRawBlocking(wrapResult.wirePayload)
+                    _snackbars.tryEmit(
+                        if (sent) "Approved encrypted summary sent over mesh."
+                        else "Encrypted locally — start LAN mesh to deliver."
+                    )
+                }
+                is com.example.engine.MeshAutoCipherEngine.WrapResult.OpenMetadata -> {
+                    offlineMeshEngine.trySendRawBlocking(wrapResult.wirePayload)
+                    _snackbars.tryEmit("Approved metadata summary sent over mesh.")
+                }
+                is com.example.engine.MeshAutoCipherEngine.WrapResult.RefusedUnkeyed -> {
+                    _snackbars.tryEmit(wrapResult.reason)
+                }
+                null -> _snackbars.tryEmit(next.lastAuditNote)
+            }
+        }
+    }
+
+    fun declinePipelineMeshShare() {
+        val next = com.example.engine.OptInPipelineEngine.declineMeshShare(_optInPipelineState.value)
+        _optInPipelineState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.OptInPipelineEngine.saveToFile(optInPipelineFile(), next)
+        }
+        _snackbars.tryEmit("Kept strictly local — nothing sent to mesh.")
+    }
+
+    fun startMicBeamformer() {
+        val cur = _optInPipelineState.value
+        if (!cur.inputs.micArrayEnabled) {
+            updateOptInPipelineInputs(cur.inputs.copy(micArrayEnabled = true))
+        }
+        micArrayBeamformerEngine.start()
+        logLiveEvent("Mic array beamformer started")
+    }
+
+    fun hardStopMicBeamformer() {
+        micArrayBeamformerEngine.hardStop()
+        logLiveEvent("Mic array beamformer stopped")
+    }
+
+    fun setMicBeamformerAngle(angleDeg: Float) {
+        micArrayBeamformerEngine.setSteeringAngle(angleDeg)
+        val next = com.example.engine.OptInPipelineEngine.syncPersistentContext(
+            state = _optInPipelineState.value,
+            beamformerAngleDeg = angleDeg.coerceIn(-90f, 90f)
+        )
+        _optInPipelineState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.OptInPipelineEngine.saveToFile(optInPipelineFile(), next)
+        }
+    }
+
+    fun setMicBeamformerSpacing(spacingCm: Float) {
+        micArrayBeamformerEngine.setMicSpacingCm(spacingCm)
+        val next = com.example.engine.OptInPipelineEngine.syncPersistentContext(
+            state = _optInPipelineState.value,
+            micSpacingCm = spacingCm.coerceIn(3f, 25f)
+        )
+        _optInPipelineState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.OptInPipelineEngine.saveToFile(optInPipelineFile(), next)
+        }
+    }
+
+    fun onBeamformerPermissionDenied() {
+        micArrayBeamformerEngine.hardStop()
+        _snackbars.tryEmit("RECORD_AUDIO denied — grant microphone permission for local beamforming.")
+    }
+
+    fun toggleMeshComputeShare(enabled: Boolean) {
+        val next = com.example.engine.MeshComputeShareEngine.setShareEnabled(_computeShareState.value, enabled)
+        _computeShareState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.MeshComputeShareEngine.saveToFile(computeShareFile(), next)
+        }
+        logLiveEvent("Cross-mesh compute sharing: ${if (enabled) "ON" else "OFF"}")
+    }
+
+    fun dispatchSampleComputeJob() {
+        viewModelScope.launch(Dispatchers.IO) {
+            refreshThermalProfile()
+            val id = ensureDeviceIdentity()
+            val ctxLine = _optInPipelineState.value.persistentContext.toPromptLine()
+                .ifBlank { "nexus_state=${_nexusState.value.fingerprintHash.take(8)} peers=${meshState.value.peers.size}" }
+            val req = com.example.engine.MeshComputeShareEngine.buildSignedRequest(
+                kind = com.example.engine.ComputeJobKind.ENGRAM_DIGEST,
+                payload = ctxLine,
+                senderPeerId = offlineMeshEngine.currentAnonNodeId(),
+                identity = id
+            ) ?: return@launch
+            val passphrase = offlineMeshEngine.getSharedPassphrase()
+            when (val wrap = com.example.engine.MeshComputeShareEngine.wrapRequestForWire(req, passphrase)) {
+                is com.example.engine.MeshAutoCipherEngine.WrapResult.Encrypted -> {
+                    val sent = offlineMeshEngine.trySendRawBlocking(wrap.wirePayload)
+                    val note = if (sent) {
+                        "Dispatched encrypted FBCMP1 job ${req.jobHash.take(8)} to mesh."
+                    } else {
+                        "Signed & encrypted FBCMP1 job ${req.jobHash.take(8)} (LAN mesh off — evaluated locally only)."
+                    }
+                    val (updated, _) = if (!sent) {
+                        com.example.engine.MeshComputeShareEngine.processIncomingRequest(
+                            state = _computeShareState.value,
+                            req = req,
+                            workerPeerId = offlineMeshEngine.currentAnonNodeId(),
+                            identity = id,
+                            thermalLevel = _thermalProfile.value.level.name,
+                            batteryPercent = _thermalProfile.value.batteryPercent,
+                            batteryPrivacyMode = _watchdogState.value.powerPrivacyMode == com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY
+                        )
+                    } else {
+                        _computeShareState.value.copy(lastStatusNote = note) to null
+                    }
+                    _computeShareState.value = updated.copy(lastStatusNote = if (sent) note else updated.lastStatusNote)
+                    com.example.engine.MeshComputeShareEngine.saveToFile(computeShareFile(), _computeShareState.value)
+                    _snackbars.tryEmit(_computeShareState.value.lastStatusNote)
+                }
+                is com.example.engine.MeshAutoCipherEngine.WrapResult.RefusedUnkeyed -> {
+                    _computeShareState.value = _computeShareState.value.copy(lastStatusNote = wrap.reason)
+                    _snackbars.tryEmit(wrap.reason)
+                }
+                is com.example.engine.MeshAutoCipherEngine.WrapResult.OpenMetadata -> Unit
+            }
+        }
+    }
+
+    fun clearMeshComputeCache() {
+        val next = com.example.engine.MeshComputeShareEngine.clearCache(_computeShareState.value)
+        _computeShareState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.MeshComputeShareEngine.saveToFile(computeShareFile(), next)
+        }
+    }
+
+    // --- 11-Slice Synthesis Controls (Zero passwords, Zero GGUF encryption, Air-Gap Sanctuary) ---
+
+    fun toggleAirGap() {
+        val ctx = getApplication<Application>()
+        if (!_airGapState.value.airGap.airGapped) {
+            val next = com.example.engine.AirGapAndStabilityEngine.enterAirGap(
+                state = _airGapState.value,
+                lanRunning = meshState.value.isLanMeshRunning,
+                wifi47801Running = neighborWifiState.value.udp47801Running,
+                portal47880Running = _portal47880Running.value,
+                radioBroadcastEnabled = _pirateRadioState.value.broadcastEnabled,
+                micEnabled = micListenerState.value.isEnabled
+            )
+            _airGapState.value = next
+            // Immediately sever all sockets, radios, captures, and local portal.
+            if (meshState.value.isLanMeshRunning) offlineMeshEngine.stopLanMesh()
+            neighborWifiEngine.stopAll()
+            localBrowserPortalServer.stop()
+            _portal47880Running.value = false
+            acousticModemEngine.stopListening()
+            nexusMicListenerEngine.hardStopMute()
+            micArrayBeamformerEngine.hardStop()
+            hardStopPirateRadio()
+            viewModelScope.launch(Dispatchers.IO) {
+                com.example.engine.AirGapAndStabilityEngine.saveToFile(
+                    java.io.File(ctx.filesDir, com.example.engine.AirGapAndStabilityEngine.STORE_FILE),
+                    next
+                )
+            }
+            logLiveEvent("AIR-GAP SANCTUARY ON — all sockets, radios & pulses muted.")
+            _snackbars.tryEmit("Air-Gap active — local unencrypted GGUFs & chat stay open.")
+        } else {
+            val (next, toRestore) = com.example.engine.AirGapAndStabilityEngine.exitAirGap(_airGapState.value)
+            _airGapState.value = next
+            if (toRestore.savedLanEnabled && !meshState.value.isLanMeshRunning) {
+                runCatching { toggleLanMesh() }
+            }
+            if (toRestore.savedWifi47801Enabled && !neighborWifiState.value.udp47801Running) {
+                runCatching { neighborWifiEngine.startUdp47801() }
+            }
+            if (toRestore.savedPortal47880Enabled) {
+                val ok = localBrowserPortalServer.start()
+                _portal47880Running.value = ok
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                com.example.engine.AirGapAndStabilityEngine.saveToFile(
+                    java.io.File(ctx.filesDir, com.example.engine.AirGapAndStabilityEngine.STORE_FILE),
+                    next
+                )
+            }
+            logLiveEvent("Exited Air-Gap — restored prior opted-in links (zero passwords).")
+            _snackbars.tryEmit("Exited Air-Gap — prior opted-in links resumed.")
+        }
+    }
+
+    fun togglePortal47880() {
+        if (_airGapState.value.airGap.airGapped) {
+            _snackbars.tryEmit("Portal :47880 is blocked while Air-Gap Sanctuary is active.")
+            return
+        }
+        if (_portal47880Running.value) {
+            localBrowserPortalServer.stop()
+            _portal47880Running.value = false
+            logLiveEvent("Portal :47880 stopped")
+            _snackbars.tryEmit("Local Portal :47880 stopped.")
+        } else {
+            val ok = localBrowserPortalServer.start()
+            _portal47880Running.value = ok
+            val msg = if (ok) {
+                "Portal live at http://127.0.0.1:${com.example.engine.DigitalGuidestonesEngine.PORTAL_PORT}/guidestones"
+            } else {
+                "Could not bind Portal :${com.example.engine.DigitalGuidestonesEngine.PORTAL_PORT}"
+            }
+            logLiveEvent(msg)
+            _snackbars.tryEmit(msg)
+        }
+    }
+
+    fun runSynthesisSelfCheck() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val receipt = com.example.engine.AirGapAndStabilityEngine.runLocalSelfCheck(ctx.cacheDir)
+            val next = _airGapState.value.copy(lastSelfCheck = receipt)
+            _airGapState.value = next
+            logLiveEvent("Self-Check: ${receipt.summary}")
+            _snackbars.tryEmit(receipt.summary)
+        }
+    }
+
+    fun clearCodecQuarantine() {
+        val ctx = getApplication<Application>()
+        val next = com.example.engine.WatchdogAutoCodecEngine.clearQuarantine(_watchdogCodecState.value)
+        _watchdogCodecState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.WatchdogAutoCodecEngine.saveToFile(
+                java.io.File(ctx.filesDir, com.example.engine.WatchdogAutoCodecEngine.STORE_FILE),
+                next
+            )
+        }
+        _snackbars.tryEmit(next.lastNote)
+    }
+
+    fun toggleHomeAutoSync(enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        val next = _homeMaximizerState.value.copy(autoSyncHomeEnabled = enabled)
+        _homeMaximizerState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.HomeDeviceMaximizerEngine.saveToFile(
+                java.io.File(ctx.filesDir, com.example.engine.HomeDeviceMaximizerEngine.STORE_FILE),
+                next
+            )
+        }
+        logLiveEvent("Home Power/BT/LAN Maximizer: ${if (enabled) "ON" else "OFF"}")
+    }
+
+    fun toggleDaughterOwnerConsent(approved: Boolean) {
+        val ctx = getApplication<Application>()
+        val next = _daughterTunnelState.value.copy(ownerConsentApproved = approved)
+        _daughterTunnelState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.DaughterTunnelAndAutoTuneEngine.saveToFile(
+                java.io.File(ctx.filesDir, com.example.engine.DaughterTunnelAndAutoTuneEngine.STORE_FILE),
+                next
+            )
+        }
+    }
+
+    fun toggleDaughterPeerConsent(approved: Boolean) {
+        val ctx = getApplication<Application>()
+        val next = _daughterTunnelState.value.copy(peerConsentApproved = approved)
+        _daughterTunnelState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.DaughterTunnelAndAutoTuneEngine.saveToFile(
+                java.io.File(ctx.filesDir, com.example.engine.DaughterTunnelAndAutoTuneEngine.STORE_FILE),
+                next
+            )
+        }
+    }
+
+    fun rollbackEvolutionSnapshot(snapshotId: String) {
+        val ctx = getApplication<Application>()
+        val next = com.example.engine.LoadOrderAndEvolutionEngine.rollbackSnapshot(_evolutionState.value, snapshotId)
+        _evolutionState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.LoadOrderAndEvolutionEngine.save(ctx.filesDir, next)
+        }
+        _snackbars.tryEmit(next.statusNote)
+    }
+
+    fun clearEvolutionCircuitBreaker() {
+        val ctx = getApplication<Application>()
+        val next = com.example.engine.LoadOrderAndEvolutionEngine.clearCircuitBreaker(_evolutionState.value)
+        _evolutionState.value = next
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.engine.LoadOrderAndEvolutionEngine.save(ctx.filesDir, next)
+        }
+        _snackbars.tryEmit(next.statusNote)
+    }
+
+    private fun handleLocalHeardTranscript(entry: com.example.engine.ListenLogEntry) {
+        // Double-check hard mute gate before any network broadcast or GGUF context update
+        if (nexusMicListenerEngine.state.value.isMuted || !nexusMicListenerEngine.state.value.isEnabled) return
+
+        // 1. Privacy default: keep transcripts strictly on-device unless user explicitly opted in.
+        val allowOptIn = nexusMicListenerEngine.state.value.shareTranscriptsOverMesh
+        if (allowOptIn) {
+            val dongleDeferred = java.util.concurrent.atomic.AtomicBoolean(false)
+            val dongleDone = java.util.concurrent.CountDownLatch(1)
+            viewModelScope.launch(Dispatchers.IO) {
+                val okDongle = runCatching {
+                    freeinternetDongleEngine.sendHeardOverDongle(
+                        nodeId = entry.nodeId,
+                        text = entry.text,
+                        allowPlaintextBroadcast = true
+                    )
+                }.getOrDefault(false)
+                dongleDeferred.set(okDongle)
+                dongleDone.countDown()
+                if (okDongle) nexusMicListenerEngine.markBroadcastSent()
+            }
+            offlineMeshEngine.broadcastRawHeardPacket(
+                text = entry.text,
+                nodeId = entry.nodeId,
+                allowPlaintextBroadcast = true
+            ) { ok ->
+                viewModelScope.launch(Dispatchers.IO) {
+                    dongleDone.await(500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    val anySent = ok || dongleDeferred.get()
+                    if (ok) {
+                        nexusMicListenerEngine.markBroadcastSent()
+                    } else if (!anySent) {
+                        val enc = com.example.engine.MeshPrivacyGuard.encryptPayload(
+                            entry.text,
+                            offlineMeshEngine.getSharedPassphrase()
+                        )
+                        if (enc != null) {
+                            freeinternetDongleEngine.enqueueForLaterDelivery(
+                                kind = "HEARD",
+                                payload = enc,
+                                nodeId = com.example.engine.MeshPrivacyGuard.rotateAnonNodeId(entry.nodeId)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Feed transcript into local GGUF context as delta feedback for recursive self-update (no cloud APIs)
+        feedHeardTranscriptIntoLocalContext(
+            nodeId = entry.nodeId,
+            text = entry.text,
+            source = "LOCAL",
+            entryTimestampMs = entry.timestampMs
+        )
+    }
+
+    private fun feedHeardTranscriptIntoLocalContext(
+        nodeId: String,
+        text: String,
+        source: String,
+        entryTimestampMs: Long
+    ) {
+        if (nexusMicListenerEngine.state.value.isMuted) return
+        val prevSpine = _contextSpine.value
+        val nexusHash = _nexusState.value.fingerprintHash
+        val deltaHash = com.example.engine.RecursiveTurnPipeline.computeDeterministicStateHash(
+            userText = "HEARD[$source|$nodeId]: $text",
+            precomputedMathLines = emptyList(),
+            parentHash = prevSpine.stateHash,
+            nexusHash = nexusHash
+        )
+        val summary = "Heard($source $nodeId): ${text.take(120)}".trim()
+        val nextSpine = prevSpine.copy(
+            activeFocus = text.take(72),
+            lastHandoffSummary = summary,
+            lastRoleUsed = "mic_listener",
+            nextTurnForecast = "Incorporate heard delta #${deltaHash.take(6)} into next local GGUF turn.",
+            stateHash = deltaHash,
+            parentHash = prevSpine.stateHash,
+            updatedAtMs = entryTimestampMs
+        )
+        _contextSpine.value = nextSpine
+        com.example.engine.RecursiveTurnPipeline.save(getApplication(), nextSpine)
+        nexusMicListenerEngine.updateLatestDeltaHash(entryTimestampMs, deltaHash.take(8))
+        recordBlackboard("mic_listener", "$source $nodeId: $text", "Δ#${deltaHash.take(6)}", 0.78f)
+        appendFreeBeingDelta(
+            com.example.engine.EvolutionCategory.MIC_DELTA,
+            "Heard($source) Δ#${deltaHash.take(6)}: ${text.take(80)}"
+        )
+        logLiveEvent("Heard delta #${deltaHash.take(6)} → GGUF spine ($source)")
+    }
+
+    // --- Connectivity Fabric (restored drift wiring) ---
+
+    fun maximizeAllConnections() {
+        if (_airGapState.value.airGap.airGapped) {
+            _snackbars.tryEmit("Air-Gap Sanctuary active — tap Resume Opt-Ins before starting mesh links.")
+            return
+        }
+        if (!meshState.value.isLanMeshRunning) {
+            runCatching { toggleLanMesh() }
+        }
+        if (!neighborWifiEngine.state.value.udp47801Running) {
+            neighborWifiEngine.startUdp47801()
+        }
+        freeinternetDongleEngine.refreshPresence(_watchdogState.value.powerPrivacyMode)
+        if (dongleState.value.isJoined) {
+            freeinternetDongleEngine.triggerScanIfJoined(_watchdogState.value.powerPrivacyMode, force = true)
+        }
+        if (!micListenerState.value.isMuted && !gibberController.state.enabled) {
+            toggleGibberLinkMode()
+        }
+        runWatchdogCheckNow()
+        pulseAllFabricPaths()
+        _snackbars.tryEmit("Maximized active mesh, dongle scan, watchdog & air-link paths.")
+    }
+
+    fun pulseAllFabricPaths() {
+        if (_airGapState.value.airGap.airGapped) {
+            _snackbars.tryEmit("Air-Gap Sanctuary active — outbound pulses are muted.")
+            return
+        }
+        val coarseGeo = hardwareTelemetry.value.coarseGeohash()
+        if (neighborWifiEngine.state.value.udp47801Running) {
+            neighborWifiEngine.broadcastBeacon47801(
+                coarseGeohash = coarseGeo,
+                swarmOrderR = _distanceLab.value.swarm.orderR
+            )
+            neighborWifiEngine.flushStoreForwardQueue(
+                coarseGeohash = coarseGeo,
+                swarmOrderR = _distanceLab.value.swarm.orderR
+            )
+        }
+        if (meshState.value.isLanMeshRunning) {
+            val hello = com.example.engine.DongleHandshakeProtocol.formatHello(
+                offlineMeshEngine.currentAnonNodeId(),
+                com.example.engine.MeshPrivacyGuard.BROADCAST_NAME,
+                com.example.engine.MeshPrivacyGuard.CapabilityMetadata().toCompactTag()
+            )
+            viewModelScope.launch(Dispatchers.IO) {
+                offlineMeshEngine.trySendRawBlocking(hello)
+            }
+        }
+        if (dongleState.value.queuedMessageCount > 0) {
+            flushDongleStoreForwardQueue()
+        }
+        _federationState.value.nodes.forEach { node -> pingFederationNode(node.id) }
+        appendFreeBeingDelta(
+            com.example.engine.EvolutionCategory.MESH_EVENT,
+            "Fabric pulse dispatched across active mesh/dongle/AI paths."
+        )
+        _snackbars.tryEmit("Sent capability pulse across all active paths.")
+    }
+
+    // --- Free Being GGUF Overseer ---
+
+    private fun appendFreeBeingDelta(
+        category: com.example.engine.EvolutionCategory,
+        summary: String,
+        bypassPause: Boolean = false
+    ) {
+        val next = com.example.engine.FreeBeingOverseerEngine.appendDelta(
+            state = _freeBeingState.value,
+            category = category,
+            summary = summary,
+            bypassPause = bypassPause
+        )
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+    }
+
+    fun pickFreeBeingGgufUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: com.example.engine.FreeBeingOverseerEngine.DEFAULT_MODEL_FILENAME
+            var fileSize = 0L
+            runCatching {
+                ctx.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        val sizeIdx = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE)
+                        if (nameIdx >= 0) cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                        if (sizeIdx >= 0) fileSize = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+            val header = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                    val buf = ByteArray(16)
+                    val read = ins.read(buf)
+                    if (read > 0) buf.copyOf(read) else ByteArray(0)
+                } ?: ByteArray(0)
+            }.getOrDefault(ByteArray(0))
+
+            val next = com.example.engine.FreeBeingOverseerEngine.applyPickedModelValidation(
+                state = _freeBeingState.value,
+                uriString = uri.toString(),
+                displayName = displayName,
+                fileSizeBytes = fileSize,
+                headerBytes = header
+            )
+            _freeBeingState.value = next
+            com.example.engine.FreeBeingOverseerEngine.save(ctx, next)
+            _snackbars.tryEmit(next.modelSlot.note)
+        }
+    }
+
+    fun toggleFreeBeingEvolutionPaused(paused: Boolean) {
+        val next = com.example.engine.FreeBeingOverseerEngine.setEvolutionPaused(_freeBeingState.value, paused)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit(if (paused) "Free Being evolution paused." else "Free Being evolution active.")
+    }
+
+    fun createFreeBeingSnapshot() {
+        val next = com.example.engine.FreeBeingOverseerEngine.createSnapshot(_freeBeingState.value)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit("Saved immutable snapshot ${next.activeVersionTag}.")
+    }
+
+    fun rollbackFreeBeingSnapshot(snapshotId: String) {
+        val next = com.example.engine.FreeBeingOverseerEngine.rollbackToSnapshot(_freeBeingState.value, snapshotId)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit("Rolled back context to ${next.activeVersionTag} (full log preserved).")
+    }
+
+    private fun assembleOverseerContextBundle(
+        toggles: com.example.engine.OverseerContextToggles = _freeBeingState.value.contextToggles
+    ): com.example.engine.OverseerContextBundle {
+        val eco = com.example.engine.FreeBeingOverseerEngine.summarizeEcosystem(
+            lan47470Running = meshState.value.isLanMeshRunning,
+            lanPeerCount = meshState.value.peers.size,
+            dongleJoined = dongleState.value.isJoined,
+            donglePeerCount = dongleState.value.knownPeers.size,
+            gibberPhase = _gibberSessionState.value.phase,
+            fallenNodeCount = _watchdogState.value.fallenNodes.count { it.status == com.example.engine.NodeLinkStatus.FALLEN },
+            radioOnAir = _pirateRadioState.value.isOnAir,
+            worldFileCount = com.example.engine.PirateRadioEngine.activeWorldFiles(_pirateRadioState.value).size,
+            powerMode = _watchdogState.value.powerPrivacyMode,
+            syncCount = _trainingConsentState.value.totalSyncCycles
+        )
+        val nCtx = models.value.firstOrNull()?.contextLength ?: 2048
+        val radioSummary = if (_pirateRadioState.value.isOnAir) {
+            "ON-AIR · ${com.example.engine.PirateRadioEngine.activeWorldFiles(_pirateRadioState.value).size} world files · ${_pirateRadioState.value.djMode.label}"
+        } else {
+            "Off-air · ${com.example.engine.PirateRadioEngine.activeWorldFiles(_pirateRadioState.value).size} world files"
+        }
+        val forgeSummary = projects.value.take(4).joinToString(", ") { it.name }.ifBlank { "No workspace selected" }
+        val chatEngrams = buildString {
+            val topEngrams = engrams.value.takeLast(4).joinToString("; ") { it.title }
+            if (topEngrams.isNotBlank()) append("Engrams: $topEngrams. ")
+            val recentChat = chatMessages.value.takeLast(2).joinToString(" | ") { it.content.take(70) }
+            if (recentChat.isNotBlank()) append("Recent: $recentChat")
+        }
+        val folderSummary = if (toggles.includeOptedInFolder) {
+            _grantedFolder.value.files.take(6).joinToString(", ") { it.name }
+        } else ""
+        val micSummary = if (toggles.includeOptedInMic && !micListenerState.value.isMuted && micListenerState.value.shareTranscriptsOverMesh) {
+            micListenerState.value.latestHeardText.take(180)
+        } else ""
+        val bundle = com.example.engine.OverseerContextAssembler.assemble(
+            toggles = toggles,
+            sources = com.example.engine.OverseerContextSources(
+                meshWatchdogSummary = "$eco · Watchdog ${_watchdogState.value.health.label}",
+                radioWorldSummary = radioSummary,
+                forgeWorkspaceSummary = forgeSummary,
+                chatEngramsSummary = chatEngrams,
+                optedInFolderSummary = folderSummary,
+                optedInMicSummary = micSummary
+            ),
+            activeContextLength = nCtx,
+            role = "reasoning"
+        )
+        _freeBeingState.value = _freeBeingState.value.copy(
+            lastContextEstimatedTokens = bundle.estimatedTokens,
+            lastContextBudgetTokens = bundle.budgetTokens,
+            lastContextIncludedSections = bundle.includedSections
+        )
+        return bundle
+    }
+
+    fun buildFreeBeingFreeMathsPrompt(): String {
+        val bundle = assembleOverseerContextBundle()
+        val eco = _freeBeingState.value.latestEcosystemSummary
+        val base = com.example.engine.FreeBeingOverseerEngine.buildAskOverseerPrompt(_freeBeingState.value, eco)
+        return "$base\n\n[Assembled Context · ${bundle.estimatedTokens}/${bundle.budgetTokens} tok]\n${bundle.promptBlock}"
+    }
+
+    private fun buildCurrentFreestBeingInput(): com.example.engine.FreestBeingInputVector {
+        val activePaths = listOf(
+            meshState.value.isLanMeshRunning,
+            neighborWifiEngine.state.value.udp47801Running,
+            dongleState.value.isJoined,
+            acousticModem.value.isListening || _gibberSessionState.value.phase == com.example.engine.GibberLinkSessionPhase.GIBBERLINK_MODE,
+            _federationState.value.nodes.any { it.status == com.example.engine.OpenAiNodeStatus.REACHABLE },
+            _watchdogState.value.enabled
+        ).count { it }
+        val totalPeers = (meshState.value.peers.size + neighborWifiEngine.state.value.peers.size + dongleState.value.knownPeers.size)
+        val fallen = _watchdogState.value.fallenNodes.count { it.status == com.example.engine.NodeLinkStatus.FALLEN }
+        val thermalHead = when (_thermalProfile.value.level) {
+            com.example.engine.ThermalLevel.NORMAL -> 0.95
+            com.example.engine.ThermalLevel.WARM -> 0.65
+            com.example.engine.ThermalLevel.THROTTLED -> 0.40
+            com.example.engine.ThermalLevel.CRITICAL -> 0.15
+        }
+        val availMb = ramTelemetry.value.availableMb.toDouble()
+        val ramHead = (availMb / 2048.0).coerceIn(0.15, 1.0)
+        val privacyScore = if (offlineMeshEngine.getSharedPassphrase().isNotBlank()) 1.0 else 0.78
+        return com.example.engine.FreestBeingInputVector(
+            activeMeshPaths = activePaths,
+            totalMeshPaths = 6,
+            peerCount = totalPeers,
+            fallenNodeCount = fallen,
+            privacyIntegrity = privacyScore,
+            thermalHeadroom = thermalHead,
+            ramHeadroom = ramHead,
+            waterRetention = if (_freedomControls.value.waterMemoryEnabled) 0.82 else 0.62,
+            priorEstimate = _freeBeingState.value.lastFreedomScore,
+            deltaCount = _freeBeingState.value.currentStep,
+            maxDepth = (_freedomControls.value.maxRecursionDepth * 3).coerceIn(3, 9)
+        )
+    }
+
+    fun runFreeBeingRecursiveCycle(): com.example.engine.RecursiveThoughtCycleResult {
+        val eco = com.example.engine.FreeBeingOverseerEngine.summarizeEcosystem(
+            lan47470Running = meshState.value.isLanMeshRunning,
+            lanPeerCount = meshState.value.peers.size,
+            dongleJoined = dongleState.value.isJoined,
+            donglePeerCount = dongleState.value.knownPeers.size,
+            gibberPhase = _gibberSessionState.value.phase,
+            fallenNodeCount = _watchdogState.value.fallenNodes.count { it.status == com.example.engine.NodeLinkStatus.FALLEN },
+            radioOnAir = _pirateRadioState.value.isOnAir,
+            worldFileCount = com.example.engine.PirateRadioEngine.activeWorldFiles(_pirateRadioState.value).size,
+            powerMode = _watchdogState.value.powerPrivacyMode,
+            syncCount = _trainingConsentState.value.totalSyncCycles
+        )
+        val cycle = com.example.engine.FreestBeingMathsEngine.runRecursiveCycle(buildCurrentFreestBeingInput())
+        val next = com.example.engine.FreeBeingOverseerEngine.recordRecursiveThoughtCycle(
+            state = _freeBeingState.value,
+            cycle = cycle,
+            ecosystemSummary = eco
+        ).copy(
+            inferenceStatusNote = "Recursive cycle complete (${cycle.workingsSummary})."
+        )
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit("Free Being: ${cycle.workingsSummary}")
+        return cycle
+    }
+
+    fun runFreeBeingLiveInference() {
+        if (_freeBeingState.value.isInferring) return
+        val cycle = runFreeBeingRecursiveCycle()
+        val loadedCandidates = models.value
+        val selectedModel = loadedCandidates.firstOrNull {
+            it.displayName.contains("free-being", ignoreCase = true)
+        } ?: loadedCandidates.firstOrNull {
+            it.role.equals("REASONING", ignoreCase = true)
+        } ?: loadedCandidates.firstOrNull()
+
+        if (selectedModel == null) {
+            _freeBeingState.value = _freeBeingState.value.copy(
+                isInferring = false,
+                inferenceStatusNote = "Local Maths Pass only — pick/import ${com.example.engine.FreeBeingOverseerEngine.DEFAULT_MODEL_FILENAME} in Vault for GGUF token streaming.",
+                liveInferenceOutput = "[Local Fixed-Point Result]\n${cycle.workingsSummary}\nPriority: ${cycle.recommendedAction}"
+            )
+            _snackbars.tryEmit("No GGUF loaded yet — completed local recursive maths pass.")
+            return
+        }
+
+        val prompt = com.example.engine.FreestBeingMathsEngine.buildInferencePromptWithTrace(
+            systemPrompt = _freeBeingState.value.systemPrompt,
+            ecosystemSummary = _freeBeingState.value.latestEcosystemSummary,
+            cycle = cycle
+        )
+        _freeBeingState.value = _freeBeingState.value.copy(
+            isInferring = true,
+            liveInferenceOutput = "",
+            inferenceStatusNote = "Streaming on-device via ${selectedModel.displayName}…"
+        )
+        pushWallpaperState()
+        viewModelScope.launch {
+            val buf = StringBuilder()
+            try {
+                engineManager.streamCompletion(
+                    model = selectedModel,
+                    turns = listOf(PromptTurn(true, prompt)),
+                    temperatureOverride = 0.25f,
+                    maxTokensOverride = 256
+                ).collect { ev ->
+                    if (ev.delta.isNotEmpty()) {
+                        buf.append(ev.delta)
+                        _freeBeingState.value = _freeBeingState.value.copy(
+                            liveInferenceOutput = buf.toString()
+                        )
+                    }
+                }
+                val finished = com.example.engine.FreeBeingOverseerEngine.appendDelta(
+                    state = _freeBeingState.value.copy(
+                        isInferring = false,
+                        inferenceStatusNote = "Live inference finished via ${selectedModel.displayName}."
+                    ),
+                    category = com.example.engine.EvolutionCategory.SYSTEM,
+                    summary = "GGUF inference complete (${buf.length} chars) from x*=${String.format(java.util.Locale.US, "%.3f", cycle.finalFreedomScore)}."
+                )
+                _freeBeingState.value = finished
+                com.example.engine.FreeBeingOverseerEngine.save(getApplication(), finished)
+                pushWallpaperState()
+            } catch (t: Throwable) {
+                _freeBeingState.value = _freeBeingState.value.copy(
+                    isInferring = false,
+                    inferenceStatusNote = "Inference stopped: ${t.message ?: "model unavailable"}"
+                )
+                pushWallpaperState()
+            }
+        }
+    }
+
+    /** Streaming SHA-256 verification against Calien's exact free-being-1.34GB-Q6_K.gguf digest. */
+    fun verifyFreeBeingSha256() {
+        val uriStr = _freeBeingState.value.modelSlot.pickedUri
+        if (uriStr.isBlank()) {
+            _snackbars.tryEmit("Pick free-being-1.34GB-Q6_K.gguf first before verifying SHA-256.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            _freeBeingState.value = _freeBeingState.value.copy(
+                modelSlot = _freeBeingState.value.modelSlot.copy(
+                    sha256Status = com.example.engine.Sha256VerifyStatus.VERIFYING,
+                    note = "Streaming SHA-256 hash check…"
+                )
+            )
+            val hash = runCatching {
+                val uri = Uri.parse(uriStr)
+                ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                    com.example.engine.FreeBeingSeedChunker.sha256Stream(ins)
+                }
+            }.getOrNull()
+            if (hash.isNullOrBlank()) {
+                val next = com.example.engine.FreeBeingOverseerEngine.applySha256Verification(
+                    state = _freeBeingState.value,
+                    actualSha256 = "",
+                    status = com.example.engine.Sha256VerifyStatus.ERROR,
+                    note = "Could not open picked GGUF URI for SHA-256 verification."
+                )
+                _freeBeingState.value = next
+                com.example.engine.FreeBeingOverseerEngine.save(ctx, next)
+                _snackbars.tryEmit("SHA-256 verification failed: unable to read URI.")
+                return@launch
+            }
+            val guard = com.example.engine.FreeBeingSeedChunker.inspectModelHash(
+                fileName = _freeBeingState.value.modelSlot.pickedDisplayName.ifBlank { _freeBeingState.value.modelSlot.expectedFilename },
+                byteSize = _freeBeingState.value.modelSlot.fileSizeBytes,
+                actualSha256 = hash
+            )
+            val status = guard.status
+            val note = "${guard.beingIdentityLabel}: ${guard.guidance}"
+            val next = com.example.engine.FreeBeingOverseerEngine.applySha256Verification(
+                state = _freeBeingState.value,
+                actualSha256 = hash,
+                status = status,
+                note = note
+            )
+            _freeBeingState.value = next
+            com.example.engine.FreeBeingOverseerEngine.save(ctx, next)
+            _snackbars.tryEmit(note)
+        }
+    }
+
+    fun toggleConstantStateOverseer(enabled: Boolean) {
+        val next = com.example.engine.FreeBeingOverseerEngine.setConstantStateEnabled(_freeBeingState.value, enabled)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit(if (enabled) "Constant-state Overseer loop active." else "Constant-state Overseer paused.")
+    }
+
+    fun toggleOverseerPeerAccess(enabled: Boolean) {
+        val next = com.example.engine.FreeBeingOverseerEngine.setPeerAccessOptIn(_freeBeingState.value, enabled)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit(if (enabled) "Bidirectional Overseer peer access ON (privacy-safe)." else "Peer Overseer access paused.")
+    }
+
+    fun toggleOverseerMirrorLink(enabled: Boolean) {
+        val next = com.example.engine.FreeBeingOverseerEngine.setLinkToMirrorMode(_freeBeingState.value, enabled)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit(if (enabled) "Mirror Mode linked to Free Being Overseer." else "Mirror Mode unlinked from Overseer.")
+    }
+
+    fun broadcastFreeBeingSeedManifest() {
+        val slot = _freeBeingState.value.modelSlot
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val chunkSize = com.example.engine.FreeBeingSeedChunker.DEFAULT_CHUNK_SIZE_BYTES
+        val manifest = com.example.engine.SeedManifest(
+            filename = slot.pickedDisplayName.ifBlank { slot.expectedFilename },
+            expectedSha256 = slot.actualSha256.ifBlank { slot.expectedSha256 },
+            totalBytes = slot.fileSizeBytes,
+            chunkSizeBytes = chunkSize,
+            totalChunks = if (slot.fileSizeBytes > 0L) {
+                ((slot.fileSizeBytes + chunkSize - 1) / chunkSize).toInt().coerceAtLeast(1)
+            } else 1,
+            seederAnonId = anon
+        )
+        val frame = com.example.engine.FreeBeingSeedChunker.buildSeedManifestFrame(manifest)
+        val sent = if (meshState.value.isLanMeshRunning) {
+            offlineMeshEngine.trySendRawBlocking(frame)
+        } else false
+        val next = com.example.engine.FreeBeingOverseerEngine.recordNodeExchange(
+            com.example.engine.FreeBeingOverseerEngine.recordDiscoveredSeedManifest(
+                _freeBeingState.value.copy(localSeedManifest = manifest),
+                manifest
+            ),
+            com.example.engine.OverseerNodeExchange(
+                timestampMs = System.currentTimeMillis(),
+                direction = "SEED",
+                peerAnonId = anon,
+                summary = "Seed manifest ${manifest.filename} (${manifest.totalChunks} chunks)"
+            )
+        )
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit(
+            if (sent) "Broadcasted verified seed manifest over LAN mesh."
+            else "Staged seed manifest locally (turn on LAN Mesh to broadcast)."
+        )
+    }
+
+    fun queryPeerOverseers() {
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val frame = com.example.engine.FreeBeingSeedChunker.buildPeerQueryFrame(anon, "STATUS+SEED")
+        val sent = if (meshState.value.isLanMeshRunning) {
+            offlineMeshEngine.trySendRawBlocking(frame)
+        } else false
+        val next = com.example.engine.FreeBeingOverseerEngine.recordNodeExchange(
+            _freeBeingState.value,
+            com.example.engine.OverseerNodeExchange(
+                timestampMs = System.currentTimeMillis(),
+                direction = "TX_RES",
+                peerAnonId = "mesh",
+                summary = "FBREQ1 STATUS+SEED"
+            )
+        )
+        _freeBeingState.value = next
+        _snackbars.tryEmit(
+            if (sent) "Pinged peer Overseers & seed feeds over LAN mesh."
+            else "LAN Mesh is standby — enable Mesh in Comms to scan peer Overseers."
+        )
+    }
+
+    fun applyVaultOptimizationProfile(profile: com.example.engine.CompanionOptimizationProfile) {
+        viewModelScope.launch {
+            val all = models.value
+            if (all.isEmpty()) {
+                _snackbars.tryEmit("Profile '${profile.label}' noted — import a GGUF first to apply.")
+                return@launch
+            }
+            val availMb = ramTelemetry.value.availableMb
+            val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+            all.forEach { m ->
+                val sizeMb = (m.fileSizeBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                val tuned = com.example.engine.DeviceAutoTuner.compute(
+                    totalRamMb = ramTelemetry.value.totalMb,
+                    availableRamMb = availMb,
+                    cpuCores = cores,
+                    modelSizeMb = sizeMb,
+                    requestedContextTokens = profile.targetContext,
+                    requestedMaxTokens = profile.targetMaxTokens,
+                    requestedThreads = profile.maxThreads.coerceAtMost(cores),
+                    thermalLevel = _thermalProfile.value.level
+                )
+                repository.saveModel(
+                    m.copy(
+                        contextLength = tuned.recommendedContextTokens,
+                        maxTokens = tuned.recommendedMaxTokens,
+                        threads = tuned.recommendedThreads,
+                        temperature = profile.targetTemperature,
+                        systemPrompt = profile.systemPrompt
+                    ),
+                    exclusiveRole = false
+                )
+            }
+            _snackbars.tryEmit("Applied '${profile.label}' (device auto-tuned) to ${all.size} model(s).")
+        }
+    }
+
+    // --- Additive Substrate Controls (Relay Service, Checkpoints, Chunks, Context, Wallpaper, Voice, Proposals) ---
+
+    fun toggleRelayService(enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        if (enabled) {
+            val summary = "step #${_freeBeingState.value.currentStep} · r=${String.format(java.util.Locale.US, "%.2f", _freeBeingState.value.lastCalien.ratioR)} · mesh ${if (meshState.value.isLanMeshRunning) "ON" else "standby"}"
+            com.example.service.OverseerRelayService.start(ctx, summary)
+        } else {
+            com.example.service.OverseerRelayService.stop(ctx)
+        }
+        val next = com.example.engine.FreeBeingOverseerEngine.setRelayServiceEnabled(_freeBeingState.value, enabled)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(ctx, next)
+        pushWallpaperState()
+        _snackbars.tryEmit(if (enabled) "Opt-in Foreground Relay Service started." else "Foreground Relay Service stopped.")
+    }
+
+    fun toggleHostPeerCheckpoints(enabled: Boolean) {
+        val next = com.example.engine.FreeBeingOverseerEngine.setHostPeerCheckpointsEnabled(_freeBeingState.value, enabled)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit(
+            if (enabled) "Hosting encrypted peer checkpoints ON (max 16 / 48 KB)."
+            else "Peer checkpoint hosting OFF."
+        )
+    }
+
+    fun broadcastOverseerCheckpoint() {
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val frame = com.example.engine.OverseerCheckpointEngine.encodeCheckpointFrame(
+            state = _freeBeingState.value,
+            originAnonId = anon,
+            passphrase = offlineMeshEngine.getSharedPassphrase()
+        )
+        val sent = if (meshState.value.isLanMeshRunning) {
+            offlineMeshEngine.trySendRawBlocking(frame)
+        } else false
+        val next = com.example.engine.FreeBeingOverseerEngine.recordNodeExchange(
+            _freeBeingState.value,
+            com.example.engine.OverseerNodeExchange(
+                timestampMs = System.currentTimeMillis(),
+                direction = "TX_RES",
+                peerAnonId = "mesh",
+                summary = if (frame.contains("|ENC|")) "Shared AES-256-GCM FBCP1 checkpoint" else "Shared metadata FBCP1 checkpoint"
+            )
+        )
+        _freeBeingState.value = next
+        _snackbars.tryEmit(
+            if (sent) "Broadcasted FBCP1 checkpoint to consenting peers."
+            else "Enable LAN Mesh first to share checkpoints with nearby peers."
+        )
+    }
+
+    fun restoreHostedCheckpoint(checkpointId: String) {
+        val cp = _freeBeingState.value.hostedCheckpoints.firstOrNull { it.checkpointId == checkpointId } ?: return
+        val restored = com.example.engine.OverseerCheckpointEngine.restoreFromCheckpoint(_freeBeingState.value, cp)
+        _freeBeingState.value = restored
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), restored)
+        pushWallpaperState()
+        _snackbars.tryEmit("Restored checkpoint from ${cp.originAnonId} (safety snapshot saved).")
+    }
+
+    fun clearHostedCheckpoints() {
+        val next = _freeBeingState.value.copy(hostedCheckpoints = emptyList())
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit("Cleared all hosted peer checkpoints.")
+    }
+
+    fun toggleWallpaperMirror(enabled: Boolean) {
+        val next = com.example.engine.FreeBeingOverseerEngine.setWallpaperMirrorEnabled(_freeBeingState.value, enabled)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        pushWallpaperState()
+        _snackbars.tryEmit(if (enabled) "Live Wallpaper telemetry mirror ON." else "Live Wallpaper telemetry mirror OFF.")
+    }
+
+    fun updateOverseerContextToggles(toggles: com.example.engine.OverseerContextToggles) {
+        val next = com.example.engine.FreeBeingOverseerEngine.setContextToggles(_freeBeingState.value, toggles)
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        assembleOverseerContextBundle(toggles)
+    }
+
+    fun startChunkPull(manifest: com.example.engine.SeedManifest) {
+        incomingChunkBytes.clear()
+        val session = com.example.engine.ChunkTransferSession(
+            manifest = manifest,
+            status = com.example.engine.ChunkTransferSession.TransferStatus.PULLING,
+            lastNote = "Requesting first batch of verified chunks…"
+        )
+        val batch = com.example.engine.OverseerChunkTransferEngine.nextBatchToRequest(session)
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val reqFrame = com.example.engine.OverseerChunkTransferEngine.buildChunkRequestFrame(
+            requesterAnonId = anon,
+            expectedSha256 = manifest.expectedSha256,
+            indices = batch
+        )
+        val sent = if (meshState.value.isLanMeshRunning && batch.isNotEmpty()) {
+            offlineMeshEngine.trySendRawBlocking(reqFrame)
+        } else false
+        _freeBeingState.value = _freeBeingState.value.copy(
+            chunkTransfer = session.copy(
+                inflightIndices = batch.toSet(),
+                lastNote = if (sent) "Requested chunks ${batch.joinToString(",")} from LAN mesh."
+                else "LAN Mesh standby — enable Mesh to pull chunks from ${manifest.seederAnonId}."
+            )
+        )
+        _snackbars.tryEmit(if (sent) "Started FBCHK1 chunk pull (${manifest.totalChunks} chunks)." else "Turn on LAN Mesh to pull chunks.")
+    }
+
+    fun pauseChunkPull() {
+        val cur = _freeBeingState.value.chunkTransfer ?: return
+        _freeBeingState.value = _freeBeingState.value.copy(
+            chunkTransfer = cur.copy(
+                status = com.example.engine.ChunkTransferSession.TransferStatus.PAUSED,
+                inflightIndices = emptySet(),
+                lastNote = "Paused at ${cur.verifiedChunks.size}/${cur.manifest.totalChunks} verified chunks."
+            )
+        )
+    }
+
+    fun cancelChunkPull() {
+        incomingChunkBytes.clear()
+        _freeBeingState.value = _freeBeingState.value.copy(chunkTransfer = null)
+        _snackbars.tryEmit("Chunk pull canceled.")
+    }
+
+    @Volatile
+    private var pendingOverseerVoiceSpeak: Boolean = false
+
+    @Volatile
+    private var lastLocalContinuityBeatMs: Long = 0L
+
+    fun talkToOverseerVoice() {
+        if (voiceState.value.isListening) {
+            voiceChannelEngine.stopListening()
+            pendingOverseerVoiceSpeak = false
+            return
+        }
+        pendingOverseerVoiceSpeak = true
+        voiceChannelEngine.startListening { transcript ->
+            val clean = transcript.trim()
+            if (clean.isNotEmpty()) {
+                val bundle = assembleOverseerContextBundle()
+                val prompt = buildString {
+                    appendLine(_freeBeingState.value.systemPrompt)
+                    appendLine("[Voice Input · Context ${bundle.estimatedTokens}/${bundle.budgetTokens} tok]")
+                    appendLine(bundle.promptBlock)
+                    appendLine("Human said: $clean")
+                }
+                sendChatPrompt(prompt)
+            } else {
+                pendingOverseerVoiceSpeak = false
+            }
+        }
+        _snackbars.tryEmit("Listening for voice message to Overseer…")
+    }
+
+    fun draftForgePatchWithOverseer() {
+        val bundle = assembleOverseerContextBundle()
+        val activeProj = projects.value.firstOrNull { it.id == _selectedProjectId.value }?.name ?: "Active Workspace"
+        val draftPrompt = buildString {
+            appendLine(_freeBeingState.value.systemPrompt)
+            appendLine()
+            appendLine("Task: Propose one focused, reversible code improvement for '$activeProj' as a clear diff or complete snippet inside a code block. Never overwrite files automatically.")
+            appendLine("[Context · ${bundle.estimatedTokens}/${bundle.budgetTokens} tok]")
+            append(bundle.promptBlock)
+        }
+        val proposal = com.example.engine.OverseerCheckpointEngine.stageDeltaProposal(
+            kind = "FORGE_DRAFT",
+            title = "Draft for $activeProj",
+            summary = "Opened Overseer-assisted code draft request (${bundle.estimatedTokens} context tok).",
+            proposedContent = draftPrompt
+        )
+        val updated = com.example.engine.FreeBeingOverseerEngine.addStagedProposal(_freeBeingState.value, proposal)
+        _freeBeingState.value = updated
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), updated)
+        sendChatPrompt(draftPrompt)
+    }
+
+    fun applyDeltaProposal(proposalId: String) {
+        val prop = _freeBeingState.value.stagedProposals.firstOrNull { it.proposalId == proposalId } ?: return
+        val applied = com.example.engine.OverseerCheckpointEngine.applyProposal(_freeBeingState.value, prop)
+        val next = com.example.engine.FreeBeingOverseerEngine.updateProposalStatus(applied, proposalId, "APPLIED")
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        when (prop.kind.uppercase()) {
+            "ENGRAM" -> if (prop.proposedContent.isNotBlank()) {
+                val updatedBb = com.example.engine.SharedBlackboard.append(
+                    current = _blackboard.value,
+                    source = "overseer_delta",
+                    rawText = prop.proposedContent
+                )
+                _blackboard.value = updatedBb
+                com.example.engine.SharedBlackboard.save(getApplication(), updatedBb)
+            }
+            "FORGE_DRAFT" -> logLiveEvent("Forge draft '${prop.title}' staged for manual review (no silent overwrite)")
+        }
+        _snackbars.tryEmit("Applied ${prop.kind} delta '${prop.title}' beside original with snapshot.")
+    }
+
+    fun keepProposalBeside(proposalId: String) {
+        val next = com.example.engine.FreeBeingOverseerEngine.updateProposalStatus(_freeBeingState.value, proposalId, "KEPT_BESIDE")
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit("Kept proposal beside current state (no overwrite).")
+    }
+
+    fun revertDeltaProposal(proposalId: String) {
+        val prop = _freeBeingState.value.stagedProposals.firstOrNull { it.proposalId == proposalId } ?: return
+        val next = com.example.engine.FreeBeingOverseerEngine.appendDelta(
+            state = com.example.engine.FreeBeingOverseerEngine.updateProposalStatus(_freeBeingState.value, proposalId, "REVERTED"),
+            category = com.example.engine.EvolutionCategory.ROLLBACK,
+            summary = "Reverted delta proposal '${prop.title}' (#${prop.contentHash.take(8)}).",
+            bypassPause = true
+        )
+        _freeBeingState.value = next
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+        _snackbars.tryEmit("Reverted proposal '${prop.title}'.")
+    }
+
+    private fun runSingleConstantStateOverseerTick() {
+        val state = _freeBeingState.value
+        if (!state.constantStateEnabled) return
+        val eco = com.example.engine.FreeBeingOverseerEngine.summarizeEcosystem(
+            lan47470Running = meshState.value.isLanMeshRunning,
+            lanPeerCount = meshState.value.peers.size,
+            dongleJoined = dongleState.value.isJoined,
+            donglePeerCount = dongleState.value.knownPeers.size,
+            gibberPhase = _gibberSessionState.value.phase,
+            fallenNodeCount = _watchdogState.value.fallenNodes.count { it.status == com.example.engine.NodeLinkStatus.FALLEN },
+            radioOnAir = _pirateRadioState.value.isOnAir,
+            worldFileCount = com.example.engine.PirateRadioEngine.activeWorldFiles(_pirateRadioState.value).size,
+            powerMode = _watchdogState.value.powerPrivacyMode,
+            syncCount = _trainingConsentState.value.totalSyncCycles
+        )
+        val input = buildCurrentFreestBeingInput()
+        val cycle = com.example.engine.FreestBeingMathsEngine.runRecursiveCycle(input)
+        val updated = com.example.engine.FreeBeingOverseerEngine.recordRecursiveThoughtCycle(
+            state = state,
+            cycle = cycle,
+            ecosystemSummary = eco,
+            incrementTick = true
+        )
+        _freeBeingState.value = updated
+        com.example.engine.FreeBeingOverseerEngine.save(getApplication(), updated)
+        pushWallpaperState()
+
+        if (com.example.service.OverseerRelayService.status.value.running) {
+            com.example.service.OverseerRelayService.updateSummary(
+                getApplication(),
+                "step #${updated.currentStep} · r=${String.format(java.util.Locale.US, "%.2f", cycle.calien.ratioR)} · peers ${input.peerCount}"
+            )
+        }
+
+        if (input.fallenNodeCount > 0 && _watchdogState.value.enabled) {
+            runCatching { runWatchdogCheckNow() }
+        }
+
+        if (updated.peerAccessOptIn && meshState.value.isLanMeshRunning &&
+            _watchdogState.value.powerPrivacyMode != com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY
+        ) {
+            val anon = offlineMeshEngine.currentAnonNodeId()
+            val hb = com.example.engine.FreeBeingSeedChunker.buildHeartbeatFrame(
+                anonNodeId = anon,
+                step = updated.currentStep,
+                freedomX = updated.lastFreedomScore,
+                ratioR = cycle.calien.ratioR,
+                fallenCount = input.fallenNodeCount,
+                shaStatus = updated.modelSlot.sha256Status,
+                accessOpen = updated.peerAccessOptIn
+            )
+            if (com.example.engine.FreeBeingSeedChunker.isFramePrivacySafe(hb)) {
+                offlineMeshEngine.trySendRawBlocking(hb)
+            }
+        }
+    }
+
+    private fun startConstantStateOverseerLoop() {
+        viewModelScope.launch(Dispatchers.Default) {
+            kotlinx.coroutines.delay(4_000L)
+            while (true) {
+                val relay = com.example.service.OverseerRelayService.status.value
+                // Single-clock ownership: yield to foreground relay service when active & unpaused
+                if (!(relay.running && !relay.paused)) {
+                    runSingleConstantStateOverseerTick()
+                }
+                val delayMs = if (_watchdogState.value.powerPrivacyMode == com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY) {
+                    120_000L
+                } else {
+                    45_000L
+                }
+                kotlinx.coroutines.delay(delayMs)
+            }
+        }
+    }
+
+    /**
+     * Opt-in 1-second local-only in-memory continuity check (active + cool only, zero network spam).
+     */
+    private fun startLocalOneSecondContinuityCheck() {
+        viewModelScope.launch(Dispatchers.Default) {
+            while (true) {
+                kotlinx.coroutines.delay(1_000L)
+                val coolAndActive = _freeBeingState.value.constantStateEnabled &&
+                    _watchdogState.value.powerPrivacyMode != com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY
+                if (coolAndActive) {
+                    lastLocalContinuityBeatMs = System.currentTimeMillis()
+                }
+            }
+        }
+    }
+
+    private fun handleIncomingOverseerFrame(pkt: com.example.engine.MeshPacket): Boolean {
+        val raw = pkt.payload
+        val peerAnon = pkt.fromPeerId.take(10).ifBlank { "anon" }
+
+        // Route signed & encrypted whole-job cross-mesh compute frames (FBCMP1|)
+        if (raw.startsWith(com.example.engine.MeshComputeShareEngine.WIRE_PREFIX)) {
+            com.example.engine.MeshComputeShareEngine.decodeRequestFrame(raw)?.let { req ->
+                val id = ensureDeviceIdentity()
+                val (nextState, result) = com.example.engine.MeshComputeShareEngine.processIncomingRequest(
+                    state = _computeShareState.value,
+                    req = req,
+                    workerPeerId = offlineMeshEngine.currentAnonNodeId(),
+                    identity = id,
+                    thermalLevel = _thermalProfile.value.level.name,
+                    batteryPercent = _thermalProfile.value.batteryPercent,
+                    batteryPrivacyMode = _watchdogState.value.powerPrivacyMode == com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY
+                )
+                _computeShareState.value = nextState
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.example.engine.MeshComputeShareEngine.saveToFile(computeShareFile(), nextState)
+                    val wrap = com.example.engine.MeshComputeShareEngine.wrapResultForWire(
+                        result, offlineMeshEngine.getSharedPassphrase()
+                    )
+                    if (wrap is com.example.engine.MeshAutoCipherEngine.WrapResult.Encrypted) {
+                        offlineMeshEngine.trySendRawBlocking(wrap.wirePayload)
+                    }
+                }
+                return true
+            }
+            com.example.engine.MeshComputeShareEngine.decodeResultFrame(raw)?.let { res ->
+                val nextState = com.example.engine.MeshComputeShareEngine.recordVerifiedRemoteResult(
+                    _computeShareState.value, res
+                )
+                _computeShareState.value = nextState
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.example.engine.MeshComputeShareEngine.saveToFile(computeShareFile(), nextState)
+                }
+                return true
+            }
+            return true
+        }
+
+        // Route consent-gated peer checkpoints (FBCP1|)
+        if (raw.startsWith(com.example.engine.OverseerCheckpointEngine.WIRE_PREFIX)) {
+            val cur = _freeBeingState.value
+            if (!cur.hostPeerCheckpointsEnabled) return true
+            val rec = com.example.engine.OverseerCheckpointEngine.decodeCheckpointFrame(
+                raw = raw,
+                passphrase = offlineMeshEngine.getSharedPassphrase()
+            ) ?: return true
+            val updatedList = com.example.engine.OverseerCheckpointEngine.acceptCheckpointIfOptedIn(
+                existing = cur.hostedCheckpoints,
+                incoming = rec,
+                hostOptInEnabled = cur.hostPeerCheckpointsEnabled
+            )
+            val next = com.example.engine.FreeBeingOverseerEngine.recordNodeExchange(
+                cur.copy(hostedCheckpoints = updatedList),
+                com.example.engine.OverseerNodeExchange(
+                    timestampMs = System.currentTimeMillis(),
+                    direction = "RX_REQ",
+                    peerAnonId = peerAnon,
+                    summary = "Hosted FBCP1 cp s#${rec.step} (${rec.byteSize} B)"
+                )
+            )
+            _freeBeingState.value = next
+            com.example.engine.FreeBeingOverseerEngine.save(getApplication(), next)
+            return true
+        }
+
+        // Route pull-based resumable chunk sync frames (FBCHK1|)
+        if (raw.startsWith(com.example.engine.OverseerChunkTransferEngine.WIRE_PREFIX)) {
+            val cur = _freeBeingState.value
+            if (!cur.peerAccessOptIn) return true
+            com.example.engine.OverseerChunkTransferEngine.parseChunkDataFrame(raw)?.let { (hashPrefix, chunk) ->
+                val session = cur.chunkTransfer ?: return true
+                if (!session.manifest.expectedSha256.startsWith(hashPrefix, ignoreCase = true)) return true
+                val (nextSession, accepted) = com.example.engine.OverseerChunkTransferEngine.ingestChunk(
+                    session = session,
+                    chunk = chunk,
+                    storage = incomingChunkBytes
+                )
+                if (accepted && meshState.value.isLanMeshRunning) {
+                    val ack = com.example.engine.OverseerChunkTransferEngine.buildChunkAckFrame(
+                        receiverAnonId = offlineMeshEngine.currentAnonNodeId(),
+                        hashPrefix = hashPrefix,
+                        chunkIndex = chunk.index
+                    )
+                    offlineMeshEngine.trySendRawBlocking(ack)
+                    val nextBatch = com.example.engine.OverseerChunkTransferEngine.nextBatchToRequest(nextSession)
+                    if (nextBatch.isNotEmpty() && nextSession.status == com.example.engine.ChunkTransferSession.TransferStatus.PULLING) {
+                        offlineMeshEngine.trySendRawBlocking(
+                            com.example.engine.OverseerChunkTransferEngine.buildChunkRequestFrame(
+                                requesterAnonId = offlineMeshEngine.currentAnonNodeId(),
+                                expectedSha256 = nextSession.manifest.expectedSha256,
+                                indices = nextBatch
+                            )
+                        )
+                        _freeBeingState.value = cur.copy(chunkTransfer = nextSession.copy(inflightIndices = nextSession.inflightIndices + nextBatch))
+                        return true
+                    }
+                }
+                _freeBeingState.value = cur.copy(chunkTransfer = nextSession)
+                return true
+            }
+            com.example.engine.OverseerChunkTransferEngine.parseChunkRequestFrame(raw)?.let { (reqAnon, _, indices) ->
+                val next = com.example.engine.FreeBeingOverseerEngine.recordNodeExchange(
+                    cur,
+                    com.example.engine.OverseerNodeExchange(
+                        timestampMs = System.currentTimeMillis(),
+                        direction = "RX_REQ",
+                        peerAnonId = reqAnon.ifBlank { peerAnon },
+                        summary = "FBCHK1 REQ chunks [${indices.joinToString(",")}]"
+                    )
+                )
+                _freeBeingState.value = next
+                return true
+            }
+            return true
+        }
+
+        if (!raw.startsWith("FBOV1|") && !raw.startsWith("FBREQ1|") &&
+            !raw.startsWith("FBRES1|") && !raw.startsWith("FBSEED1|")
+        ) return false
+        if (!_freeBeingState.value.peerAccessOptIn) return true
+        val manifest = com.example.engine.FreeBeingSeedChunker.parseSeedManifestFrame(raw)
+        if (manifest != null) {
+            val next = com.example.engine.FreeBeingOverseerEngine.recordNodeExchange(
+                com.example.engine.FreeBeingOverseerEngine.recordDiscoveredSeedManifest(_freeBeingState.value, manifest),
+                com.example.engine.OverseerNodeExchange(
+                    timestampMs = System.currentTimeMillis(),
+                    direction = "SEED",
+                    peerAnonId = peerAnon,
+                    summary = "Seed ${manifest.filename} (${manifest.totalChunks}ch)"
+                )
+            )
+            _freeBeingState.value = next
+            return true
+        }
+        val next = com.example.engine.FreeBeingOverseerEngine.recordNodeExchange(
+            _freeBeingState.value,
+            com.example.engine.OverseerNodeExchange(
+                timestampMs = System.currentTimeMillis(),
+                direction = if (raw.startsWith("FBREQ1|")) "RX_REQ" else "HEARTBEAT",
+                peerAnonId = peerAnon,
+                summary = raw.take(64)
+            )
+        )
+        _freeBeingState.value = next
+        if (raw.startsWith("FBREQ1|") && meshState.value.isLanMeshRunning) {
+            val anon = offlineMeshEngine.currentAnonNodeId()
+            val reply = com.example.engine.FreeBeingSeedChunker.buildOverseerResponseFrame(
+                overseerAnonId = anon,
+                targetAnonId = peerAnon,
+                summaryPayload = "step#${next.currentStep} x*=${String.format(java.util.Locale.US, "%.2f", next.lastFreedomScore)} r=${String.format(java.util.Locale.US, "%.2f", next.lastCalien.ratioR)}",
+                passphrase = offlineMeshEngine.getSharedPassphrase()
+            )
+            offlineMeshEngine.trySendRawBlocking(reply)
+        }
+        return true
+    }
+
+    // --- Pirate Radio & World Files (OFF by default, no autoplay) ---
+
+    fun setRadioListenEnabled(enabled: Boolean) {
+        val next = com.example.engine.PirateRadioEngine.setListenEnabled(_pirateRadioState.value, enabled)
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        _snackbars.tryEmit(next.lastAnnouncement)
+    }
+
+    fun setRadioBroadcastEnabled(enabled: Boolean) {
+        val next = com.example.engine.PirateRadioEngine.setBroadcastEnabled(
+            _pirateRadioState.value,
+            enabled,
+            isMicMuted = micListenerState.value.isMuted
+        )
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        if (next.isOnAir) announcePirateRadioStation()
+        pushWallpaperState()
+        _snackbars.tryEmit(next.lastAnnouncement)
+    }
+
+    fun hardStopPirateRadio() {
+        val next = com.example.engine.PirateRadioEngine.hardStop(_pirateRadioState.value)
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        appendFreeBeingDelta(com.example.engine.EvolutionCategory.RADIO_WORLD, "Pirate Radio hard-stopped off-air.")
+        pushWallpaperState()
+        _snackbars.tryEmit("Pirate Radio stopped.")
+    }
+
+    fun setRadioDjMode(mode: com.example.engine.DjSlotMode) {
+        val next = com.example.engine.PirateRadioEngine.setDjMode(_pirateRadioState.value, mode)
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        appendFreeBeingDelta(com.example.engine.EvolutionCategory.RADIO_WORLD, "DJ slot → ${mode.label}")
+    }
+
+    fun setRadioStationDisplayName(displayName: String) {
+        val next = com.example.engine.PirateRadioEngine.setStationDisplayName(_pirateRadioState.value, displayName)
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        _snackbars.tryEmit("Station identity saved.")
+    }
+
+    fun addRadioTrack(title: String, artist: String, uriString: String, licensed: Boolean) {
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val next = com.example.engine.PirateRadioEngine.enqueueTrack(
+            _pirateRadioState.value, title, artist, uriString, anon, licensed
+        )
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        appendFreeBeingDelta(com.example.engine.EvolutionCategory.RADIO_WORLD, "Queued track: $title")
+    }
+
+    fun removeRadioTrack(trackId: String) {
+        val next = com.example.engine.PirateRadioEngine.removeTrack(_pirateRadioState.value, trackId)
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+    }
+
+    fun addWorldFileContribution(
+        kind: com.example.engine.WorldFileKind,
+        title: String,
+        note: String,
+        uriString: String,
+        confirmed: Boolean
+    ) {
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val (next, added) = com.example.engine.PirateRadioEngine.addWorldFile(
+            _pirateRadioState.value, kind, title, note, anon, uriString, confirmed
+        )
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        if (added != null) {
+            appendFreeBeingDelta(com.example.engine.EvolutionCategory.RADIO_WORLD, "World File +${kind.label}: ${added.title}")
+            announcePirateRadioStation()
+        }
+    }
+
+    fun removeWorldFileContribution(worldFileId: String) {
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val (next, removed) = com.example.engine.PirateRadioEngine.removeWorldFile(
+            _pirateRadioState.value, worldFileId, anon, explicitLocalUserAction = true
+        )
+        _pirateRadioState.value = next
+        com.example.engine.PirateRadioEngine.save(getApplication(), next)
+        if (removed != null) {
+            appendFreeBeingDelta(com.example.engine.EvolutionCategory.RADIO_WORLD, "World File removed: ${removed.title}")
+        }
+    }
+
+    fun announcePirateRadioStation() {
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val frame = com.example.engine.PirateRadioEngine.buildStationAnnouncementFrame(_pirateRadioState.value, anon)
+        if (!com.example.engine.PirateRadioEngine.isAnnouncementSafe(frame)) {
+            _snackbars.tryEmit("Station announcement blocked — personal info detected.")
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val okLan = offlineMeshEngine.trySendRawBlocking(frame)
+            if (!okLan) {
+                freeinternetDongleEngine.enqueueForLaterDelivery("RAD1", frame, anon)
+            }
+        }
+        _snackbars.tryEmit("Broadcasted privacy-safe station ping (or queued for store-forward).")
+    }
+
+    // --- Opt-In Training Consent & 10-Minute Auto-Sync Loop ---
+
+    fun openTrainingConsentDialog() {
+        _showTrainingConsentDialog.value = true
+    }
+
+    fun dismissTrainingConsentDialog() {
+        _showTrainingConsentDialog.value = false
+    }
+
+    fun acceptTrainingConsent(updated: com.example.engine.TrainingConsentState) {
+        val saved = updated.copy(hasSeenFirstLaunchPrompt = true)
+        _trainingConsentState.value = saved
+        _showTrainingConsentDialog.value = false
+        com.example.engine.TrainingConsentAndSyncEngine.save(getApplication(), saved)
+        appendFreeBeingDelta(
+            com.example.engine.EvolutionCategory.LEARNING_SYNC,
+            "Consent updated (sync=${saved.enableTenMinAutoSync}, cats opted in)."
+        )
+        _snackbars.tryEmit("Opt-in preferences saved.")
+    }
+
+    fun declineTrainingConsent() {
+        val declined = com.example.engine.TrainingConsentAndSyncEngine.declineAll(_trainingConsentState.value)
+        _trainingConsentState.value = declined
+        _showTrainingConsentDialog.value = false
+        com.example.engine.TrainingConsentAndSyncEngine.save(getApplication(), declined)
+        _snackbars.tryEmit("Kept private — zero training or auto-sync enabled.")
+    }
+
+    private fun startTenMinuteLearningSyncLoop() {
+        learningSyncJob?.cancel()
+        learningSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(60_000L)
+            while (true) {
+                val gate = com.example.engine.TrainingConsentAndSyncEngine.evaluateSyncGate(
+                    state = _trainingConsentState.value,
+                    powerMode = _watchdogState.value.powerPrivacyMode,
+                    isMicMuted = micListenerState.value.isMuted,
+                    manualForce = false
+                )
+                if (gate.allowed) {
+                    runTenMinuteLearningSyncNow(manualForce = false)
+                }
+                delay(60_000L)
+            }
+        }
+    }
+
+    fun runTenMinuteLearningSyncNow(manualForce: Boolean) {
+        val gate = com.example.engine.TrainingConsentAndSyncEngine.evaluateSyncGate(
+            state = _trainingConsentState.value,
+            powerMode = _watchdogState.value.powerPrivacyMode,
+            isMicMuted = micListenerState.value.isMuted,
+            manualForce = manualForce
+        )
+        if (!gate.allowed) {
+            if (manualForce) _snackbars.tryEmit(gate.reason)
+            return
+        }
+        val anon = offlineMeshEngine.currentAnonNodeId()
+        val passphrase = offlineMeshEngine.getSharedPassphrase()
+        val packet = com.example.engine.TrainingConsentAndSyncEngine.buildLearningDeltaPacket(
+            state = _trainingConsentState.value,
+            anonNodeId = anon,
+            passphrase = passphrase,
+            chatMessageCount = chatMessages.value.size,
+            commsMessageCount = _commsState.value.messages.size,
+            micLogCount = micListenerState.value.recentEntries.size,
+            meshPeerCount = meshState.value.peers.size,
+            donglePeerCount = dongleState.value.knownPeers.size,
+            selectedFileCount = _grantedFolder.value.files.size,
+            cameraSpecimenCount = _visualSpecimens.value.size,
+            overseerStep = _freeBeingState.value.currentStep
+        )
+        if (packet.encrypted && com.example.engine.TrainingConsentAndSyncEngine.isSafeWireFrame(packet.wireFrame)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val sent = offlineMeshEngine.trySendRawBlocking(packet.wireFrame)
+                if (!sent) {
+                    freeinternetDongleEngine.enqueueForLaterDelivery("FBLEARN", packet.wireFrame, anon)
+                }
+            }
+        }
+        val nextConsent = com.example.engine.TrainingConsentAndSyncEngine.markSyncCompleted(
+            _trainingConsentState.value,
+            packet.summary
+        )
+        _trainingConsentState.value = nextConsent
+        com.example.engine.TrainingConsentAndSyncEngine.save(getApplication(), nextConsent)
+        appendFreeBeingDelta(com.example.engine.EvolutionCategory.LEARNING_SYNC, packet.summary)
+        if (manualForce) _snackbars.tryEmit(packet.summary)
     }
 
     fun currentFreedomState(isGenerating: Boolean = false): com.example.engine.FreedomSubstrateState {
@@ -640,10 +2836,12 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setMeshRelayPassphrase(passphrase: String) {
         offlineMeshEngine.setSharedPassphrase(passphrase)
+        neighborWifiEngine.updateSharedPassphrase(passphrase)
+        nexusMicListenerEngine.setEncryptedBroadcastReady(passphrase.isNotBlank())
         _freedomControls.value = _freedomControls.value.copy(hmacSigningActive = passphrase.isNotBlank())
         _snackbars.tryEmit(
-            if (passphrase.isNotBlank()) "HMAC-SHA256 signing active for neighbor relays"
-            else "Switched to open unsigned neighbor mesh"
+            if (passphrase.isNotBlank()) "HMAC-SHA256 + AES-256-GCM active for neighbor relays"
+            else "Private-by-default: capability metadata only (no passphrase set)"
         )
     }
 
@@ -753,17 +2951,51 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         }
         val text = note.trim().ifBlank { _nexusState.value.lastDeltaSummary }
         val coarseGeo = hardwareTelemetry.value.coarseGeohash()
+        val anonId = offlineMeshEngine.currentAnonNodeId()
+        val capPayload = com.example.engine.MeshPrivacyGuard.CapabilityMetadata(
+            hasMic = micListenerState.value.isEnabled
+        ).toCompactTag()
+        val safeWireText = com.example.engine.MeshPrivacyGuard.encryptPayload(
+            text,
+            offlineMeshEngine.getSharedPassphrase()
+        ) ?: capPayload
         offlineMeshEngine.broadcastLanPacket(
             payload = text,
             nexusHash = _nexusState.value.fingerprintHash,
             swarmOrderR = _distanceLab.value.swarm.orderR,
-            geohash = coarseGeo,
+            geohash = "",
             parentHash = _contextSpine.value.stateHash,
-            ttl = fs.domains.commRecommendedTtl
+            ttl = fs.domains.commRecommendedTtl,
+            includeLocation = false,
+            allowPlaintextPayload = false
         ) { ok ->
-            _snackbars.tryEmit(if (ok) "Mesh pulse broadcast (TTL=${fs.domains.commRecommendedTtl})" else "No active LAN/Hotspot — use Acoustic or Relay File")
+            val fallbackPkt = com.example.engine.MeshPacket(
+                id = java.util.UUID.randomUUID().toString().take(12),
+                fromPeerId = anonId,
+                fromLabel = com.example.engine.MeshPrivacyGuard.BROADCAST_NAME,
+                transport = com.example.engine.DongleLanSpec.TRANSPORT_LABEL,
+                payload = safeWireText,
+                nexusHash = _nexusState.value.fingerprintHash,
+                swarmOrderR = _distanceLab.value.swarm.orderR,
+                parentHash = _contextSpine.value.stateHash,
+                ttl = fs.domains.commRecommendedTtl,
+                geohash = ""
+            )
+            val jsonWire = OfflineMeshEngine.encodePacketJson(fallbackPkt, offlineMeshEngine.getSharedPassphrase())
+            val dongleOk = freeinternetDongleEngine.sendRawMeshOverDongle(jsonWire)
+            if (!ok && !dongleOk) {
+                freeinternetDongleEngine.enqueueForLaterDelivery(
+                    kind = "MESH",
+                    payload = jsonWire,
+                    nodeId = anonId,
+                    id = fallbackPkt.id
+                )
+                _snackbars.tryEmit("No active LAN/dongle — queued in store-forward")
+            } else {
+                _snackbars.tryEmit("Freewifi beacon broadcast (TTL=${fs.domains.commRecommendedTtl}${if (dongleOk) " + Dongle" else ""})")
+            }
         }
-        recordBlackboard("mesh", "TX pulse (#${_nexusState.value.fingerprintHash} · TTL${fs.domains.commRecommendedTtl}${if (coarseGeo.isNotBlank()) " · cell#$coarseGeo" else ""}): $text", "Q2", 0.72f)
+        recordBlackboard("mesh", "TX Freewifi (#${_nexusState.value.fingerprintHash} · TTL${fs.domains.commRecommendedTtl} · anon)", "Q2", 0.72f)
     }
 
     fun importMeshRelayUri(uri: Uri) {
@@ -1030,6 +3262,7 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun handleIncomingMeshPacketForComms(pkt: com.example.engine.MeshPacket) {
         if (handleIncomingRingPacket(pkt)) return
+        if (handleIncomingOverseerFrame(pkt)) return
         val parsed = com.example.engine.OfflineCommsEngine.decodeWirePayload(pkt.payload) ?: return
         val cur = _commsState.value
         if (parsed.kind == com.example.engine.CommMessageKind.INVITE) {
@@ -1700,9 +3933,10 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleNeighborHotspot() {
         if (neighborWifiEngine.state.value.hotspotActive) {
-            neighborWifiEngine.stopLocalHotspot()
-            _snackbars.tryEmit("Stopped neighbor Wi-Fi hotspot")
+            neighborWifiEngine.stopLocalHotspot(userInitiated = true)
+            _snackbars.tryEmit("Paused neighbor Wi-Fi hotspot (auto-broadcast off until restarted)")
         } else {
+            neighborWifiEngine.setAlwaysBroadcastHotspot(true)
             neighborWifiEngine.startLocalHotspot { _, msg ->
                 _snackbars.tryEmit(msg)
             }
@@ -1812,14 +4046,18 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         watchdogJob = viewModelScope.launch {
             kotlinx.coroutines.delay(4_000L)
             while (true) {
-                if (_watchdogState.value.enabled) {
+                val airGapSnap = _airGapState.value
+                val due = com.example.engine.AirGapAndStabilityEngine.isCalmPulseDue(
+                    state = airGapSnap,
+                    powerMode = _watchdogState.value.powerPrivacyMode,
+                    thermalLevel = _thermalProfile.value.level.name
+                )
+                if (_watchdogState.value.enabled && !airGapSnap.airGap.airGapped && due) {
+                    _airGapState.value = com.example.engine.AirGapAndStabilityEngine.markCalmPulse(airGapSnap)
                     runWatchdogCheckInternal(manual = false)
                 }
-                val delayMs = com.example.engine.MeshWatchdogEngine.nextDelayMs(
-                    state = _watchdogState.value,
-                    baseIntervalSec = _watchdogState.value.intervalSeconds
-                )
-                kotlinx.coroutines.delay(delayMs)
+                // Calm 5-minute (300 s) autowatchdog sync pulse — zero central time server, thermal/Air-Gap gated.
+                kotlinx.coroutines.delay(com.example.engine.AirGapAndStabilityEngine.CALM_PULSE_INTERVAL_MS)
             }
         }
     }
@@ -1833,10 +4071,77 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     private fun runWatchdogCheckInternal(manual: Boolean) {
         refreshThermalProfile()
         neighborWifiEngine.refreshGatewayStatus()
+        val nowMs = System.currentTimeMillis()
         val curW = _watchdogState.value
         val stagedApproved = _overseerState.value.stagedCandidate?.let {
             it.verdict == com.example.engine.OverseerVerdict.APPROVE && it.score >= 80
         } ?: false
+
+        // Observe all live & fallen nodes across mesh, optional dongle, Open AI federation, and GibberLink.
+        val observed = mutableListOf<com.example.engine.ObservedNodeHealth>()
+        meshState.value.peers.forEach { p ->
+            val healthy = (nowMs - p.lastSeenMs) <= com.example.engine.MeshWatchdogEngine.STALE_PEER_MS
+            observed += com.example.engine.ObservedNodeHealth(
+                key = "mesh_${p.peerId}",
+                label = p.label.ifBlank { p.peerId },
+                kind = com.example.engine.FallenNodeKind.MESH_PEER,
+                endpoint = p.endpoint,
+                isHealthy = healthy,
+                lastSeenMs = p.lastSeenMs,
+                reason = if (healthy) "" else "No beacon past 3m"
+            )
+        }
+        dongleState.value.knownPeers.forEach { dp ->
+            val healthy = dongleState.value.isJoined && (nowMs - dp.lastSeenMs) <= com.example.engine.MeshWatchdogEngine.STALE_PEER_MS
+            observed += com.example.engine.ObservedNodeHealth(
+                key = "dongle_${dp.ipAddress}",
+                label = dp.label.ifBlank { dp.ipAddress },
+                kind = com.example.engine.FallenNodeKind.DONGLE_PEER,
+                endpoint = dp.ipAddress,
+                isHealthy = healthy,
+                lastSeenMs = dp.lastSeenMs,
+                reason = when {
+                    !dongleState.value.isJoined -> "Dongle LAN offline (optional)"
+                    !healthy -> "No dongle handshake past 3m"
+                    else -> ""
+                }
+            )
+        }
+        _federationState.value.nodes.forEach { node ->
+            val healthy = node.status != com.example.engine.OpenAiNodeStatus.UNREACHABLE
+            observed += com.example.engine.ObservedNodeHealth(
+                key = "ai_${node.id}",
+                label = node.label,
+                kind = com.example.engine.FallenNodeKind.OPEN_AI_NODE,
+                endpoint = node.baseUrl,
+                isHealthy = healthy,
+                lastSeenMs = node.lastCheckedMs,
+                reason = if (healthy) "" else node.lastNote
+            )
+        }
+        val glCur = gibberController.state
+        if (glCur.activePeerAnonId.isNotBlank() && glCur.lastPeerSeenMs > 0L) {
+            val healthy = (nowMs - glCur.lastPeerSeenMs) <= com.example.engine.GibberLinkProtocol.PEER_TIMEOUT_MS
+            observed += com.example.engine.ObservedNodeHealth(
+                key = "gl_${glCur.activePeerAnonId}",
+                label = "GibberLink ${glCur.activePeerAnonId}",
+                kind = com.example.engine.FallenNodeKind.GIBBER_PEER,
+                endpoint = glCur.activeTransport,
+                isHealthy = healthy,
+                lastSeenMs = glCur.lastPeerSeenMs,
+                reason = if (healthy) "" else "Peer ACK timed out"
+            )
+        }
+
+        val reconcile = com.example.engine.MeshWatchdogEngine.reconcileFallenNodes(
+            existing = curW.fallenNodes,
+            observed = observed,
+            autoReconnectEnabled = curW.autoReconnectFallenNodes,
+            powerMode = curW.powerPrivacyMode,
+            nowMs = nowMs,
+            forceManual = manual
+        )
+
         val combinedPeerTimes = meshState.value.peers.map { it.lastSeenMs } +
             neighborWifiEngine.state.value.peers.map { it.lastSeenMs }
         val decision = com.example.engine.MeshWatchdogEngine.evaluate(
@@ -1849,11 +4154,14 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                 thermalLevel = _thermalProfile.value.level,
                 availableRamMb = ramTelemetry.value.availableMb,
                 hasStagedApprovedUpgrade = stagedApproved,
-                peerLastSeenMs = combinedPeerTimes
+                peerLastSeenMs = combinedPeerTimes,
+                fallenNodeCount = reconcile.fallenCount,
+                reconnectingNodeCount = reconcile.dueForReconnect.size,
+                nowMs = nowMs
             )
         )
 
-        var recovered = 0
+        var recovered = reconcile.newlyRecovered.size
         if (decision.restartLan47470) {
             runCatching { toggleLanMesh() }
             recovered++
@@ -1861,6 +4169,63 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         if (decision.restartUdp47801) {
             neighborWifiEngine.startUdp47801()
             recovered++
+        }
+        neighborWifiEngine.ensureHotspotBroadcastIfPermitted(force = manual)
+        freeinternetDongleEngine.refreshPresence(curW.powerPrivacyMode)
+
+        // Dispatch polite, privacy-safe auto-reconnect probes for due fallen nodes.
+        var pokedLanPeer = false
+        var pokedDongleScan = false
+        var pokedGibberOffer = false
+        reconcile.dueForReconnect.forEach { entry ->
+            when (entry.kind) {
+                com.example.engine.FallenNodeKind.OPEN_AI_NODE -> {
+                    val nodeId = entry.key.removePrefix("ai_")
+                    pingFederationNode(nodeId)
+                }
+                com.example.engine.FallenNodeKind.MESH_PEER -> {
+                    if (!pokedLanPeer && meshState.value.isLanMeshRunning) {
+                        pokedLanPeer = true
+                        val hello = com.example.engine.DongleHandshakeProtocol.formatHello(
+                            offlineMeshEngine.currentAnonNodeId(),
+                            com.example.engine.MeshPrivacyGuard.BROADCAST_NAME,
+                            com.example.engine.MeshPrivacyGuard.CapabilityMetadata().toCompactTag()
+                        )
+                        viewModelScope.launch(Dispatchers.IO) {
+                            offlineMeshEngine.trySendRawBlocking(hello)
+                        }
+                    }
+                }
+                com.example.engine.FallenNodeKind.DONGLE_PEER -> {
+                    if (!pokedDongleScan && dongleState.value.isJoined) {
+                        pokedDongleScan = true
+                        freeinternetDongleEngine.triggerScanIfJoined(curW.powerPrivacyMode, force = true)
+                    }
+                }
+                com.example.engine.FallenNodeKind.GIBBER_PEER -> {
+                    if (!pokedGibberOffer && glCur.enabled && !micListenerState.value.isMuted) {
+                        pokedGibberOffer = true
+                        sendGibberLinkOffer()
+                    }
+                }
+            }
+        }
+
+        if (freeinternetDongleEngine.state.value.queuedMessageCount > 0 &&
+            (freeinternetDongleEngine.state.value.isJoined || meshState.value.isLanMeshRunning || neighborWifiEngine.state.value.cellular4gGatewayActive)
+        ) {
+            flushDongleStoreForwardQueue()
+        }
+        val glTick = gibberController.checkTimeoutAndRetries(nowMs, curW.powerPrivacyMode)
+        if (glTick.state != _gibberSessionState.value) {
+            _gibberSessionState.value = glTick.state
+        }
+        if (!micListenerState.value.isMuted && (glTick.retryMeshFrame != null || glTick.retryCompactFrame != null)) {
+            dispatchGibberFrameAcrossPaths(
+                meshFrame = glTick.retryMeshFrame,
+                compactFrame = glTick.retryCompactFrame,
+                allowQueue = false
+            )
         }
         if (decision.sendKeepAliveBeacon && neighborWifiEngine.state.value.udp47801Running) {
             neighborWifiEngine.broadcastBeacon47801(
@@ -1882,16 +4247,29 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             health = decision.health,
             totalChecks = curW.totalChecks + 1,
             totalRecoveries = curW.totalRecoveries + recovered,
+            nodesAutoReconnected = curW.nodesAutoReconnected + reconcile.newlyRecovered.size,
             consecutiveRecoveries = if (recovered > 0) curW.consecutiveRecoveries + 1 else 0,
             stalePeersPruned = decision.stalePeerCount,
-            lastCheckMs = System.currentTimeMillis()
+            fallenNodes = reconcile.entries,
+            lastCheckMs = nowMs
         )
-        _watchdogState.value = if (recovered > 0 || manual || decision.autoApplyStagedUpgrade) {
-            com.example.engine.MeshWatchdogEngine.appendEvent(
-                next,
-                category = if (decision.autoApplyStagedUpgrade) "UPDATE" else if (recovered > 0) "RECOVER" else "CHECK",
-                message = decision.summary
-            )
+        val hasNodeActivity = reconcile.dueForReconnect.isNotEmpty() || reconcile.newlyRecovered.isNotEmpty()
+        _watchdogState.value = if (recovered > 0 || manual || decision.autoApplyStagedUpgrade || hasNodeActivity) {
+            val cat = when {
+                decision.autoApplyStagedUpgrade -> "UPDATE"
+                reconcile.newlyRecovered.isNotEmpty() -> "REJOIN"
+                reconcile.dueForReconnect.isNotEmpty() -> "RETRY"
+                recovered > 0 -> "RECOVER"
+                else -> "CHECK"
+            }
+            val msg = when {
+                reconcile.newlyRecovered.isNotEmpty() ->
+                    "Reconnected: ${reconcile.newlyRecovered.joinToString { it.label }}"
+                reconcile.dueForReconnect.isNotEmpty() ->
+                    "Auto-reconnecting ${reconcile.dueForReconnect.size} fallen node(s): ${reconcile.dueForReconnect.take(2).joinToString { it.label }}"
+                else -> decision.summary
+            }
+            com.example.engine.MeshWatchdogEngine.appendEvent(next, category = cat, message = msg)
         } else {
             next.copy(lastActionNote = decision.summary)
         }
@@ -1915,6 +4293,57 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             next, "UPDATE", if (enabled) "Auto-apply approved Overseer updates ON" else "Manual-only Overseer updates"
         )
         com.example.engine.MeshWatchdogEngine.savePrefs(getApplication(), _watchdogState.value)
+    }
+
+    fun toggleWatchdogAutoReconnectFallen(enabled: Boolean) {
+        val next = _watchdogState.value.copy(autoReconnectFallenNodes = enabled)
+        _watchdogState.value = com.example.engine.MeshWatchdogEngine.appendEvent(
+            next, "RETRY", if (enabled) "Fallen-node auto-reconnect ON (backoff 15s–5m)" else "Fallen-node auto-reconnect paused"
+        )
+        com.example.engine.MeshWatchdogEngine.savePrefs(getApplication(), _watchdogState.value)
+    }
+
+    fun reconnectFallenNodeNow(key: String) {
+        val entry = _watchdogState.value.fallenNodes.firstOrNull { it.key == key } ?: return
+        when (entry.kind) {
+            com.example.engine.FallenNodeKind.OPEN_AI_NODE -> pingFederationNode(entry.key.removePrefix("ai_"))
+            com.example.engine.FallenNodeKind.DONGLE_PEER -> {
+                freeinternetDongleEngine.refreshPresence(_watchdogState.value.powerPrivacyMode)
+                if (dongleState.value.isJoined) {
+                    freeinternetDongleEngine.triggerScanIfJoined(_watchdogState.value.powerPrivacyMode, force = true)
+                    _snackbars.tryEmit("Re-scanning Freeinternet dongle LAN for ${entry.label}…")
+                } else {
+                    _snackbars.tryEmit("Dongle LAN not joined — queued until dongle returns.")
+                }
+            }
+            com.example.engine.FallenNodeKind.MESH_PEER -> {
+                val hello = com.example.engine.DongleHandshakeProtocol.formatHello(
+                    offlineMeshEngine.currentAnonNodeId(),
+                    com.example.engine.MeshPrivacyGuard.BROADCAST_NAME,
+                    com.example.engine.MeshPrivacyGuard.CapabilityMetadata().toCompactTag()
+                )
+                viewModelScope.launch(Dispatchers.IO) {
+                    offlineMeshEngine.trySendRawBlocking(hello)
+                }
+                _snackbars.tryEmit("Sent anonymous reconnect hello for ${entry.label}.")
+            }
+            com.example.engine.FallenNodeKind.GIBBER_PEER -> sendGibberLinkOffer()
+        }
+        val now = System.currentTimeMillis()
+        val updated = _watchdogState.value.fallenNodes.map {
+            if (it.key == key) it.copy(
+                status = com.example.engine.NodeLinkStatus.RECONNECTING,
+                attempts = it.attempts + 1,
+                lastAttemptMs = now,
+                nextRetryMs = now + com.example.engine.MeshWatchdogEngine.computeBackoffMs(it.attempts),
+                note = "Manual reconnect probe sent."
+            ) else it
+        }
+        _watchdogState.value = com.example.engine.MeshWatchdogEngine.appendEvent(
+            _watchdogState.value.copy(fallenNodes = updated),
+            "RETRY",
+            "Manual reconnect triggered for ${entry.label}"
+        )
     }
 
     fun setPowerPrivacyMode(mode: com.example.engine.PowerPrivacyMode) {
@@ -2237,12 +4666,28 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         } else {
             acousticModemEngine.startListening { decoded ->
                 viewModelScope.launch {
+                    val glFrame = com.example.engine.GibberLinkProtocol.decodeAnyFrame(
+                        decoded,
+                        offlineMeshEngine.getSharedPassphrase()
+                    )
+                    if (glFrame != null) {
+                        handleIncomingGibberLinkFrame(glFrame, "ACOUSTIC_BFSK")
+                        recordBlackboard("gibberlink", "RX ${glFrame.mode.code} from ${glFrame.anonNodeId}", "Q4", 0.90f)
+                        return@launch
+                    }
                     offlineMeshEngine.ingestAcousticPayload(
                         text = decoded,
                         nexusHash = _nexusState.value.fingerprintHash,
                         swarmOrderR = _distanceLab.value.swarm.orderR
                     )
-                    recordBlackboard("airlink", "RX: $decoded", "Q4", 0.90f)
+                    _blackboard.value = SharedBlackboard.appendAcousticReceipt(
+                        current = _blackboard.value,
+                        bandLabel = acousticModem.value.band.label,
+                        decodedText = decoded,
+                        crcValid = true,
+                        overflowArchiveFile = java.io.File(getApplication<Application>().filesDir, "shared_blackboard_overflow.jsonl")
+                    )
+                    SharedBlackboard.save(getApplication(), _blackboard.value)
                     repository.saveMessage(
                         ChatMessageEntity(
                             id = UUID.randomUUID().toString(),
@@ -2277,6 +4722,12 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         val prevLevel = _thermalProfile.value.level
         val prof = DeviceThermalGovernor.sample(getApplication())
         _thermalProfile.value = prof
+        _homeMaximizerState.value = com.example.engine.HomeDeviceMaximizerEngine.updateLocalPowerAndThermal(
+            state = _homeMaximizerState.value,
+            powerSource = if (prof.isCharging) com.example.engine.PowerSourceKind.AC else com.example.engine.PowerSourceKind.BATTERY,
+            batteryPercent = prof.batteryPercent,
+            thermalLevel = prof.level.name
+        )
         harmonicAudioEngine.applyThermalGovernor(prof)
         pushWallpaperState()
         if (prof.level != prevLevel && prof.level.ordinal >= com.example.engine.ThermalLevel.THROTTLED.ordinal) {
@@ -3115,6 +5566,25 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             ?: inspection.modelName?.takeIf { it.isNotBlank() }
             ?: file.name.removeSuffix(".gguf").replace('-', ' ').replace('_', ' ')
 
+        val ram = ramTelemetry.value
+        val sizeMb = (file.length() / (1024L * 1024L)).coerceAtLeast(1L)
+        val isFreeBeing = file.name.contains("free-being", ignoreCase = true)
+        val recommendedProfile = com.example.engine.DeviceAutoTuner.recommendProfileForSize(
+            modelSizeMb = sizeMb,
+            availableRamMb = ram.availableMb,
+            isFreeBeing = isFreeBeing
+        )
+        val tuned = com.example.engine.DeviceAutoTuner.compute(
+            totalRamMb = ram.totalMb,
+            availableRamMb = ram.availableMb,
+            cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
+            modelSizeMb = sizeMb,
+            requestedContextTokens = (inspection.nativeContextLength ?: recommendedProfile.targetContext).coerceIn(512, 4096),
+            requestedMaxTokens = recommendedProfile.targetMaxTokens,
+            requestedThreads = recommendedProfile.maxThreads,
+            thermalLevel = _thermalProfile.value.level
+        )
+
         val entity = GgufModelEntity(
             id = UUID.randomUUID().toString(),
             displayName = cleanName,
@@ -3131,20 +5601,25 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             quantization = inspection.quantization,
             ggufVersion = inspection.version,
             tensorCount = inspection.tensorCount,
-            contextLength = (inspection.nativeContextLength ?: 2048).coerceIn(512, 4096),
-            maxTokens = if (resolvedRole == ModelRole.CODER || resolvedRole == ModelRole.REASONING) 1024 else 512,
-            threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 6),
-            temperature = when (resolvedRole) {
-                ModelRole.CODER -> 0.25f
-                ModelRole.REASONING -> 0.55f
-                else -> 0.7f
+            contextLength = tuned.recommendedContextTokens,
+            maxTokens = tuned.recommendedMaxTokens,
+            threads = tuned.recommendedThreads,
+            temperature = when {
+                isFreeBeing -> recommendedProfile.targetTemperature
+                resolvedRole == ModelRole.CODER -> 0.25f
+                resolvedRole == ModelRole.REASONING -> 0.45f
+                else -> recommendedProfile.targetTemperature
             },
-            systemPrompt = resolvedRole.defaultSystemPrompt
+            systemPrompt = when {
+                isFreeBeing -> com.example.engine.FreeBeingOverseerEngine.MOST_FREE_MATHS_SYSTEM_PROMPT
+                resolvedRole == ModelRole.CODER -> recommendedProfile.systemPrompt
+                else -> com.example.engine.DeviceAutoTuner.FREER_COMPANION_SYSTEM_PROMPT
+            }
         )
 
         repository.saveModel(entity, exclusiveRole = !slotAlreadyTaken)
         engineManager.refreshRamTelemetry()
-        _snackbars.tryEmit("Added ${entity.displayName} (${entity.quantization}) → ${resolvedRole.label} slot")
+        _snackbars.tryEmit("Auto-tuned ${entity.displayName} (${tuned.summary}) → ${resolvedRole.label}")
     }
 
     private fun inferSmartRole(fileName: String, existing: List<GgufModelEntity>): ModelRole {
@@ -3242,11 +5717,26 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                 PromptTurn(isUser = it.isUser, text = it.content)
             } + PromptTurn(isUser = true, text = text)
 
+            val mirrorSystemPrompt = if (_freeBeingState.value.linkToMirrorMode) {
+                val eco = _freeBeingState.value.latestEcosystemSummary
+                buildString {
+                    appendLine(NcmCouplingEngine.CANDID_MIRROR_SYSTEM_PROMPT)
+                    appendLine()
+                    append(com.example.engine.FreeBeingOverseerEngine.buildMirrorOverseerContext(_freeBeingState.value, eco))
+                }
+            } else {
+                NcmCouplingEngine.CANDID_MIRROR_SYSTEM_PROMPT
+            }
+
             runSingleModelChatTurn(
                 model = model,
                 turns = historyTurns,
-                routeNote = "Mirror Presence · Cycle #${ncmState.value.cycleCount + 1}",
-                systemPromptOverride = NcmCouplingEngine.CANDID_MIRROR_SYSTEM_PROMPT
+                routeNote = if (_freeBeingState.value.linkToMirrorMode) {
+                    "Mirror + Overseer · Cycle #${ncmState.value.cycleCount + 1}"
+                } else {
+                    "Mirror Presence · Cycle #${ncmState.value.cycleCount + 1}"
+                },
+                systemPromptOverride = mirrorSystemPrompt
             )
         }
     }
@@ -3500,6 +5990,28 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                 includeNetworkState = roleProfile.has(com.example.engine.AgentCapability.NETWORK_DIAGNOSTICS)
             )
         } else ""
+        val meshSummaryLine = "${meshState.value.peers.size} peer(s) · ${meshState.value.activeTransportsSummary(acousticModem.value.isListening)}"
+        val syncedPipe = com.example.engine.OptInPipelineEngine.syncPersistentContext(
+            state = _optInPipelineState.value,
+            folderSummary = activeFolderLabel,
+            meshSummary = meshSummaryLine,
+            engramHint = recalled.firstOrNull()?.engram?.title
+        )
+        val (checkedPipe, _) = com.example.engine.OptInPipelineEngine.runPreRecursionChecks(
+            state = syncedPipe,
+            availableRamMb = ramTelemetry.value.availableMb,
+            thermalLevel = _thermalProfile.value.level.name,
+            batteryPrivacyMode = _watchdogState.value.powerPrivacyMode == com.example.engine.PowerPrivacyMode.BATTERY_PRIVACY,
+            requestedDepth = 1,
+            maxDepth = freedomNow.domains.buildDepthCap,
+            estimatedContextTokens = (latestUserText.length / 4 + recalled.size * 64).coerceAtLeast(64),
+            stateHash = preEval.stateHash
+        )
+        _optInPipelineState.value = com.example.engine.OptInPipelineEngine.markInferenceRunning(checkedPipe, model.role)
+        val persistentContextDirective = _optInPipelineState.value.persistentContext.toPromptLine()
+            .takeIf { it.isNotBlank() }
+            ?.let { "Persistent State Context: $it" }
+            .orEmpty()
         val capDirective = com.example.engine.AgentActionBridge.buildCapabilityDirective(roleObj, roleProfile)
         val packet = ContextChainEngine.assemblePromptContext(
             baseSystemPrompt = baseSystem,
@@ -3512,7 +6024,7 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             sliceConfig = _toroidalConfig.value,
             autoContextEnabled = _autoContextEnabled.value,
             voiceDirective = if (systemPromptOverride == null) voiceDirective else null,
-            coupledDirective = listOf(preEval.contextDirective, freedomDirective, coupledParams.mathDirective, capDirective, ecosystemBrief)
+            coupledDirective = listOf(preEval.contextDirective, persistentContextDirective, freedomDirective, coupledParams.mathDirective, capDirective, ecosystemBrief)
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n"),
             modelRole = model.role
@@ -3619,10 +6131,14 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             _toroidalConfig.value = SelfTuningEngine.sliceConfigFor(_selfTuning.value.profile, _toroidalConfig.value)
         }
 
-        if (errorMsg == null && voiceState.value.autoSpeakReplies) {
+        if (errorMsg == null && (voiceState.value.autoSpeakReplies || pendingOverseerVoiceSpeak)) {
+            pendingOverseerVoiceSpeak = false
             voiceChannelEngine.speak(finalAnswer)
         } else if (errorMsg == null) {
+            pendingOverseerVoiceSpeak = false
             emitVesselEvent("harness", "${model.displayName} finished replying (${String.format(java.util.Locale.US, "%.1f", finalTps)} tokens per second).")
+        } else {
+            pendingOverseerVoiceSpeak = false
         }
 
         val postEval = com.example.engine.RecursiveTurnPipeline.evaluatePostMessage(
@@ -3635,6 +6151,16 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         )
         _contextSpine.value = postEval.nextSpine
         com.example.engine.RecursiveTurnPipeline.save(getApplication(), postEval.nextSpine)
+        val postPipe = com.example.engine.OptInPipelineEngine.recordPostTurnEval(
+            state = _optInPipelineState.value,
+            isValidOutput = errorMsg == null && postEval.isValidOutput,
+            qualityScore = postEval.qualityScore,
+            reason = postEval.reason,
+            stateHash = postEval.nextSpine.stateHash,
+            shareableSummary = if (errorMsg == null && postEval.isValidOutput) finalAnswer.take(160) else ""
+        )
+        _optInPipelineState.value = postPipe
+        com.example.engine.OptInPipelineEngine.saveToFile(optInPipelineFile(), postPipe)
 
         // Automatically evolve or mint a contextual engram + feed Shared Blackboard ONLY if output is valid!
         if (errorMsg == null && postEval.isValidOutput) {
@@ -4267,12 +6793,17 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
+        localBrowserPortalServer.stop()
         hardwareMeshTelemetry.stopAll()
         offlineMeshEngine.stopLanMesh()
         watchdogJob?.cancel()
+        learningSyncJob?.cancel()
         neighborWifiEngine.stopAll()
         meshWebRtcEngine.release()
         acousticModemEngine.stopListening()
+        nexusMicListenerEngine.release()
+        micArrayBeamformerEngine.hardStop()
+        freeinternetDongleEngine.release()
         fieldSensorBridge.stop()
         harmonicAudioEngine.stop()
         voiceChannelEngine.release()

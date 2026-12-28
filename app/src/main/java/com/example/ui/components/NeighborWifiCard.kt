@@ -1,6 +1,9 @@
 package com.example.ui.components
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,11 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Button
@@ -40,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +80,14 @@ fun NeighborWifiCard(
     onNotify: (String) -> Unit
 ) {
     val accents = LocalRoleAccents.current
+    val context = LocalContext.current
     var relayDraft by remember { mutableStateOf("") }
+
+    fun copyToClipboard(label: String, value: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+        onNotify("Copied $label: $value")
+    }
 
     val hotspotPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -171,15 +183,97 @@ fun NeighborWifiCard(
                 }
             }
 
-            // LocalOnlyHotspot Credentials & Controls
+            // Target Always-Broadcast Wi-Fi Profile (Freewifi / Freewifi)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, accents.coder.copy(alpha = 0.40f)),
+                modifier = Modifier.fillMaxWidth().testTag("wifi_target_profile_card")
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "TARGET NETWORK PROFILE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accents.coder,
+                            fontWeight = FontWeight.Bold
+                        )
+                        MetricPill(
+                            text = if (wifiState.alwaysBroadcastHotspot) "Auto-broadcast ON" else "Paused",
+                            accent = if (wifiState.alwaysBroadcastHotspot) accents.custom else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Name: ${wifiState.configuredSsid}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { copyToClipboard("Wi-Fi Name", wifiState.configuredSsid) },
+                            modifier = Modifier.testTag("wifi_copy_ssid_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.ContentCopy,
+                                contentDescription = "Copy Wi-Fi name Freewifi",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Password: ${wifiState.configuredPassphrase}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = { copyToClipboard("Wi-Fi Password", wifiState.configuredPassphrase) },
+                            modifier = Modifier.testTag("wifi_copy_password_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.ContentCopy,
+                                contentDescription = "Copy Wi-Fi password Freewifi",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        "Android restricts non-root apps from setting a custom SSID/password on LocalOnlyHotspot. Paste these into 4G Hotspot (System Settings) to broadcast literally '${wifiState.configuredSsid}'.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Live OS-assigned LocalOnlyHotspot Credentials
             if (wifiState.hotspotActive && wifiState.hotspotSsid.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = accents.custom.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, accents.custom.copy(alpha = 0.50f)),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("wifi_live_os_hotspot_card")
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            if (wifiState.usingOsAssignedCredentials) "LIVE OS-ASSIGNED HOTSPOT" else "LIVE HOTSPOT",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accents.custom,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text(
                             "SSID: ${wifiState.hotspotSsid}",
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
@@ -191,11 +285,13 @@ fun NeighborWifiCard(
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily)
                             )
                         }
-                        Text(
-                            "Android enforces WPA2/WPA3 on LocalOnlyHotspot (non-root apps cannot create an unencrypted open AP).",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (wifiState.usingOsAssignedCredentials) {
+                            Text(
+                                "Assigned by Android OS (WPA2/WPA3 local-only). Use 4G Hotspot settings above for exact '${wifiState.configuredSsid}' / '${wifiState.configuredPassphrase}'.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             } else {
@@ -279,7 +375,7 @@ fun NeighborWifiCard(
                     },
                     modifier = Modifier.testTag("wifi_sfw_send_button")
                 ) {
-                    Icon(Icons.Filled.Send, contentDescription = "Store and broadcast")
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Store and broadcast")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

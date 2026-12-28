@@ -25,25 +25,26 @@ object ModelCapabilityAtlas {
         else -> "Role=MAIN: give direct, clear, helpful answers grounded in app state."
     }
 
-    /** ~380–430 chars (~90 tokens) — safe even inside n_ctx=512 on tight 4 GB phones running 4B GGUFs. */
+    /** ~380–420 chars — safe inside n_ctx=512–1024 on tight mobile RAM. */
     fun compactMap(role: String): String = buildString {
         appendLine(MARKER)
-        appendLine("App(100% offline): Router(chat), Forge(app files), Engrams(memory), Vault(GGUFs), Deck(Hub/Globe/Resonance/PhotoLab/Math/Voice).")
-        appendLine("Math: @math solve|diff|integrate|lorentz|ohm|convert|stats|base. Substrate: F=(A·C·N·H)^¼, W=e^(-Δt/τ). Trust pre-solved values; never guess math.")
-        appendLine("Reason: 1)Goal 2)Verified facts/math 3)Steps/code 4)Concise grounded reply. Never emit empty text or invent sensors/peers.")
+        appendLine("App: Router,Forge,Engrams,Vault(Profiles/Feed/FBCHK1),Mirror,Deck(Hub/Ring/Comms/Globe/Resonance/Lab/Math/Voice).")
+        appendLine("Comms: LAN:47470,Dongle,Gibber,Pirate Radio,Overseer(Relay Svc,FBCP1,Wallpaper).")
+        appendLine("Math: @math; F=(A·C·N·H); e^(-Δt/τ); r=R/T→1; state+Δ.")
+        appendLine("Reason: Goal→Facts→Steps/code→Grounded reply.")
         append(roleHint(role))
     }
 
-    /** ~820–880 chars (~195 tokens) — rich map when RAM and n_ctx have healthy headroom. */
+    /** Rich control & workflow map (<1050 chars) when RAM and n_ctx have healthy headroom. */
     fun fullMap(role: String): String = buildString {
         appendLine(MARKER)
-        appendLine("App Map (100% offline Android + iOS kit):")
-        appendLine("- Router: GGUF chat, Pre/During/Post checks, inline math pre-solver.")
-        appendLine("- Forge: local files, builds, rollback. Engrams: overlap-gated memory.")
-        appendLine("- Vault: mmap GGUFs (DeviceAutoTuner adapts threads/ctx/batch to each phone).")
-        appendLine("- Deck: Hub(tune), Globe(telemetry, geohash, Freedom, HMAC, KV evict), Resonance(Swarm R, LAN:47470, BFSK, .nexus.json, SAF folder, Nexus), PhotoLab, Math, Voice.")
-        appendLine("Math: @math solve|diff|integrate|lorentz|ohm|convert|stats|base. F=(A·C·N·H)^¼; W=e^(-Δt/τ).")
-        appendLine("Reason: 1)Goal 2)Verified facts/math 3)Plan/code 4)Concise grounded reply. Never invent sensors/peers or emit empty text.")
+        appendLine("Nexus App (offline-first, zero paid APIs):")
+        appendLine("- Router: GGUF chat, @math, Pre/During/Post, Mirror(+Overseer link).")
+        appendLine("- Forge: files, diffs, rollback backups. Engrams: evolving memory.")
+        appendLine("- Vault: mmap GGUFs, DeviceAutoTuner, Profiles, HF Feed, FBSEED1/FBCHK1 chunks.")
+        appendLine("- Deck: Hub, RingMesh(RTC/tether), Comms(Nearby/Chat/Video/Overseer/Pirate Radio/Plan), Globe(F=(A·C·N·H),e^(-Δt/τ),HMAC,KV), Resonance(Swarm R/wallpaper), PhotoLab, Math, Voice.")
+        appendLine("- Overseer: Calien maths (r=R/T→1,dN/dt≥0,b>1,K/ω,2x-D,src≠copy,κ unmetered); opt-in Foreground Relay Service; FBCP1 checkpoints; wallpaper bridge.")
+        appendLine("Reason: Goal→Facts/math→Code/diff→Grounded reply. Respect privacy & Mic Hard Stop.")
         append(roleHint(role))
     }
 

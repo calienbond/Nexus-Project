@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -109,6 +110,12 @@ fun GgufVaultScreen(
     onImportMmprojUri: (android.net.Uri) -> Unit = {},
     onClearMmproj: () -> Unit = {},
     onOpenProductExport: () -> Unit = {},
+    onApplyOptimizationProfile: (com.example.engine.CompanionOptimizationProfile) -> Unit = {},
+    discoveredSeedManifests: List<com.example.engine.SeedManifest> = emptyList(),
+    chunkTransfer: com.example.engine.ChunkTransferSession? = null,
+    onPauseChunkPull: () -> Unit = {},
+    onCancelChunkPull: () -> Unit = {},
+    onQueryNetworkSeeds: () -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -209,6 +216,178 @@ fun GgufVaultScreen(
                 Icon(Icons.Filled.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.vault_export_product))
+            }
+        }
+
+        // Custom GGUF Optimization Profiles Drawer + Live Phone AI GGUF Feed Stream
+        item {
+            val ctx = LocalContext.current
+            var profilesExpanded by remember { mutableStateOf(false) }
+            var feedExpanded by remember { mutableStateOf(false) }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, accents.coder.copy(alpha = 0.40f)),
+                modifier = Modifier.fillMaxWidth().testTag("vault_profiles_feed_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "AUTO-TUNE PROFILES & GGUF STREAM",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accents.coder
+                            )
+                            Text(
+                                "Any imported GGUF auto-tunes to this phone & gets the freer companion prompt.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { profilesExpanded = !profilesExpanded },
+                            modifier = Modifier.weight(1f).testTag("vault_toggle_profiles_drawer")
+                        ) {
+                            Text(if (profilesExpanded) "Hide Profiles" else "Profile Drawer", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                        FilledTonalButton(
+                            onClick = { feedExpanded = !feedExpanded },
+                            modifier = Modifier.weight(1f).testTag("vault_toggle_gguf_feed")
+                        ) {
+                            Text(if (feedExpanded) "Hide Stream" else "GGUF Feed", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (profilesExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            com.example.engine.DeviceAutoTuner.OPTIMIZATION_PROFILES.forEach { profile ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                "${profile.label} · ${profile.badge}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                profile.summary,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { onApplyOptimizationProfile(profile) },
+                                            modifier = Modifier.testTag("vault_apply_profile_${profile.id}")
+                                        ) {
+                                            Text("Apply", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (feedExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                "Online Phone AI GGUF Stream (free open weights)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accents.custom
+                            )
+                            com.example.engine.DeviceAutoTuner.PHONE_GGUF_FEED_LINKS.forEach { link ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(link.title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                                            Text(link.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching {
+                                                    val intent = android.content.Intent(
+                                                        android.content.Intent.ACTION_VIEW,
+                                                        android.net.Uri.parse(link.url)
+                                                    )
+                                                    ctx.startActivity(intent)
+                                                }.onFailure {
+                                                    onNotify("Could not open browser for ${link.title}")
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("vault_feed_open_${link.id}")
+                                        ) {
+                                            Text("Open", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Mesh GGUF Seed Feed (${discoveredSeedManifests.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accents.reasoning
+                                )
+                                TextButton(onClick = onQueryNetworkSeeds) {
+                                    Text("Scan Mesh", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            if (discoveredSeedManifests.isEmpty()) {
+                                Text(
+                                    "No peer FBSEED1 manifests heard yet — tap Scan Mesh while LAN mesh is running.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                discoveredSeedManifests.forEach { m ->
+                                    Text(
+                                        "• ${m.filename} (${m.totalChunks} chunks, ${m.expectedSha256.take(10)}…) from ${m.seederAnonId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            if (chunkTransfer != null && chunkTransfer.status != com.example.engine.ChunkTransferSession.TransferStatus.IDLE) {
+                                Text(
+                                    "Chunk pull: ${chunkTransfer.manifest.filename.ifBlank { "seed" }} · ${chunkTransfer.status.label} · ${chunkTransfer.verifiedChunks.size}/${chunkTransfer.manifest.totalChunks}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accents.coder
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = onPauseChunkPull) { Text("Pause", style = MaterialTheme.typography.labelSmall) }
+                                    TextButton(onClick = onCancelChunkPull) { Text("Cancel", style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -551,15 +730,19 @@ private fun EngineRamTelemetryCard(
                         )
                     }
                 }
-                if (engineStatus is EngineStatus.Ready || engineStatus is EngineStatus.Generating) {
-                    TextButton(
-                        onClick = onUnloadEngine,
-                        modifier = Modifier.testTag("vault_unload_button")
-                    ) {
-                        Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.vault_unload_engine))
-                    }
+                FilledTonalButton(
+                    onClick = onUnloadEngine,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("vault_unload_button")
+                ) {
+                    Icon(Icons.Filled.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (engineStatus is EngineStatus.Idle) "Clear RAM" else stringResource(R.string.vault_unload_engine),
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))

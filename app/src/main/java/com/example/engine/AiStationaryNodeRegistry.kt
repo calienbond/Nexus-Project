@@ -264,14 +264,16 @@ object AiStationaryNodeRegistry {
                     put("lastSeenMs", n.lastSeenMs)
                 })
             }
-            File(context.filesDir, STORE_FILE).writeText(arr.toString(), Charsets.UTF_8)
+            AtomicFileStore.writeTextAtomic(File(context.filesDir, STORE_FILE), arr.toString(), Charsets.UTF_8)
         }
     }
 
     fun load(context: Context): List<StationaryAiNode> = runCatching {
         val f = File(context.filesDir, STORE_FILE)
-        if (!f.exists()) return emptyList()
-        val arr = JSONArray(f.readText(Charsets.UTF_8))
+        val raw = AtomicFileStore.readTextValidated(f, Charsets.UTF_8) {
+            AtomicFileStore.looksLikeCompleteJson(it)
+        }.content ?: return emptyList()
+        val arr = JSONArray(raw)
         buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
