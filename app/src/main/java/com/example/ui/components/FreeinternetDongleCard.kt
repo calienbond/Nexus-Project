@@ -89,10 +89,15 @@ fun FreeinternetDongleCard(
     val context = LocalContext.current
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
-    var gatewayState by remember { mutableStateOf(NexusConnectivityGatewayState()) }
-    var gwDraft by remember { mutableStateOf(DongleLanSpec.GATEWAY_IP) }
+    var gatewayState by remember {
+        mutableStateOf(
+            runCatching { com.example.engine.NexusPersistentStateStore.loadGateway(context) }
+                .getOrDefault(NexusConnectivityGatewayState())
+        )
+    }
+    var gwDraft by remember { mutableStateOf(gatewayState.dongleProfile.gatewayIp) }
     var portDraft by remember { mutableStateOf(DongleLanSpec.PORT.toString()) }
-    var ssidDraft by remember { mutableStateOf(DongleLanSpec.BROADCAST_NETWORK_NAME) }
+    var ssidDraft by remember { mutableStateOf(gatewayState.dongleProfile.ssid) }
     var passphraseDraft by remember { mutableStateOf("") }
     var showPassphrase by remember { mutableStateOf(false) }
     var mtuDraft by remember { mutableStateOf("1420") }
@@ -100,8 +105,12 @@ fun FreeinternetDongleCard(
     var autoScale by remember { mutableStateOf(true) }
     var autoTune by remember { mutableStateOf(true) }
     var autoConnect by remember { mutableStateOf(true) }
-    var dataCapDraft by remember { mutableStateOf("0") }
+    var dataCapDraft by remember { mutableStateOf(gatewayState.sharingLimits.dataCapMb.toString()) }
     var tunedReceipt by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(gatewayState) {
+        com.example.engine.NexusPersistentStateStore.saveGateway(context, gatewayState)
+    }
 
     LaunchedEffect(state.isJoined, state.knownPeers, airGapped) {
         val realIfaces = runCatching {
@@ -160,7 +169,7 @@ fun FreeinternetDongleCard(
                     )
                     Column {
                         Text(
-                            "NEXUS CONNECTIVITY GATEWAY · FREEWIFI",
+                            "NEXUS CONNECTIVITY GATEWAY · OPTIONAL ADAPTER",
                             style = MaterialTheme.typography.labelMedium,
                             color = statusAccent,
                             fontWeight = FontWeight.Bold,
@@ -236,7 +245,7 @@ fun FreeinternetDongleCard(
                     Text("Upstream status: ${state.uplinkClassification.label}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily), color = uplinkAccent, fontWeight = FontWeight.SemiBold)
                     Text("Local network: ${gatewayState.localNetworkStatusLabel}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily))
                     Text("Bandwidth: $bwText · Transferred: ${"%.2f".format(mbTotal)} MB · Uptime: ${gatewayState.uptimeSeconds()}s", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Dongle RF: ${DongleLanSpec.WIFI_RADIO_SUMMARY}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Adapter RF: ${DongleLanSpec.WIFI_RADIO_SUMMARY}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("LTE FDD: ${DongleLanSpec.LTE_BANDS} · WCDMA: ${DongleLanSpec.WCDMA_BANDS} (all enabled)", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily), color = accents.custom)
                     Text("DHCP: ${gatewayState.dongleProfile.dhcpPoolStart}–${gatewayState.dongleProfile.dhcpPoolEnd} (${gatewayState.dongleProfile.subnetMask}) · Lease ${gatewayState.dongleProfile.dhcpLeaseHours}h", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("Rule: ${DongleLanSpec.PORT_MAP_RULE}", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily), color = accents.coder)
@@ -338,36 +347,32 @@ fun FreeinternetDongleCard(
                 )
             }
 
-            // Revocable Participants List
+            // Editable Per-Participant Trust Tiers (Local Mesh vs Share Net vs Revoke)
             if (gatewayState.participants.isNotEmpty()) {
                 Text("Participants (${gatewayState.participants.size})", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                 gatewayState.participants.take(6).forEach { p ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "${p.label} (${p.ipAddress}) · ${if (p.revoked) "REVOKED" else if (p.authorized) "AUTHORIZED" else "PENDING"}",
+                            "${p.label} (${p.ipAddress}) · ${p.trustTier.label}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (!p.revoked) {
-                            OutlinedButton(
-                                onClick = {
-                                    gatewayState = NexusConnectivityGatewayEngine.revokeParticipant(gatewayState, p.nodeId)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("gw_revoke_${p.nodeId}")
-                            ) { Text("Revoke", style = MaterialTheme.typography.labelSmall) }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    gatewayState = NexusConnectivityGatewayEngine.authorizeParticipant(gatewayState, p.nodeId, p.label, p.ipAddress)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("gw_allow_${p.nodeId}")
-                            ) { Text("Allow", style = MaterialTheme.typography.labelSmall) }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf(
+                                com.example.engine.ParticipantTrustTier.LOCAL_MESH_ALLOWED,
+                                com.example.engine.ParticipantTrustTier.INTERNET_SHARED,
+                                com.example.engine.ParticipantTrustTier.REVOKED
+                            ).forEach { tier ->
+                                FilterChip(
+                                    selected = p.trustTier == tier,
+                                    onClick = {
+                                        gatewayState = NexusConnectivityGatewayEngine.setParticipantTrustTier(gatewayState, p.nodeId, tier)
+                                    },
+                                    label = { Text(tier.label, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("gw_tier_${p.nodeId}_${tier.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
@@ -381,7 +386,7 @@ fun FreeinternetDongleCard(
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "FREEWIFI DONGLE PARAMETERS · AUTO-SCALE & AUTO-TUNE",
+                        "OPTIONAL LOCAL AP PARAMETERS · AUTO-SCALE & AUTO-TUNE",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = accents.main

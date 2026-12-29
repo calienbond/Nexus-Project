@@ -472,6 +472,8 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                                 onFeedbackMessage = viewModel::submitMessageFeedback,
                                 allowExtendedResponses = allowExtendedResponses,
                                 onToggleExtendedResponses = viewModel::setAllowExtendedResponses,
+                                personalContextEnabled = autoContextEnabled,
+                                onTogglePersonalContext = viewModel::setPersonalContextToAi,
                                 onNotify = viewModel::notifyMessage
                             )
                         }

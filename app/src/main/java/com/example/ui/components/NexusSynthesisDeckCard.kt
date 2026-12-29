@@ -389,6 +389,26 @@ fun NexusSynthesisDeckCard(
             },
             onNotify = onNotify
         )
+
+        // 10. v11.2.4 Optional Guided Setup, Auto Micro-AI Loop, NXWAKE1/NXMAT1 Matrix Bridge & Safe Sovereign Shell
+        NexusUnifiedDeckCard(
+            isGapped = isGapped,
+            onNotify = onNotify
+        )
+
+        // 11. Horizon Nexi & Calien Beacon (CALIEN1|) Instance-State Matrix (always expanded in one scroll)
+        HorizonNexiCard(
+            state = bundle.calienMatrixState,
+            onStepHorizon = bundle.onStepCalienHorizon,
+            onEmitBeacon = bundle.onEmitCalienBeacon,
+            onBroadcastSync = bundle.onBroadcastCalienSync,
+            onIngestFrame = bundle.onIngestCalienFrame,
+            gradienceState = bundle.gradienceState,
+            onSetPersonalContextToAi = bundle.onSetPersonalContextToAi,
+            onSetMeshGradienceSharing = bundle.onSetMeshGradienceSharing,
+            onShareGradienceNow = bundle.onShareGradienceNow,
+            onNotify = onNotify
+        )
     }
 
     // Safe in-app WebView dialog with URL bar, Back/Reload, System Browser handoff & Air-Gap hard block

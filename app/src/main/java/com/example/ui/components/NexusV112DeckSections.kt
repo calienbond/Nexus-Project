@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.engine.AndroidMediaVisionRunner
 import com.example.engine.DiagnosticsSnapshot
 import com.example.engine.DigitalGuidestonesEngine
@@ -236,37 +239,83 @@ fun NexusV112DeckSections(
 
             HorizontalDivider()
 
-            // 2. §5.1 Push App Ecosystem Update (Unencrypted, Signed, Path A/B Matrix)
+            // 2. §5.1 Push App Ecosystem Update + User-Discretion Store / Fork Controls (Play-compliant, zero REQUEST_INSTALL_PACKAGES)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = accents.main, modifier = Modifier.size(18.dp))
-                Text("§5.1 Self-Updating AI · Open Signed Push", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(
+                    "§5.1 Updates & Fork · v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(
+                "User discretion only — never auto-updates or installs APKs silently. Open Google Play to update normally, or fork/export the open source & signed manifest beside your installed copy.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            var manualUpdateOptIn by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Remind me to check for store updates",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = manualUpdateOptIn,
+                    onCheckedChange = {
+                        manualUpdateOptIn = it
+                        onNotify(if (it) "Manual update reminders ON (still user-discretion)." else "Update reminders OFF.")
+                    },
+                    modifier = Modifier.testTag("update_discretion_switch")
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
-                        val payload = "nexus-11.2-open-manifest".toByteArray(Charsets.UTF_8)
+                        val pkg = context.packageName
+                        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        val webIntent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://play.google.com/store/apps/details?id=$pkg")
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        runCatching { context.startActivity(marketIntent) }
+                            .recoverCatching { context.startActivity(webIntent) }
+                            .onFailure { onNotify("No store/browser app available to open listing.") }
+                    },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("open_store_update_button")
+                ) {
+                    Text("Store Update", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val payload = "nexus-${BuildConfig.VERSION_NAME}-open-manifest".toByteArray(Charsets.UTF_8)
                         val manifest = SignedUpdateEngine.signUpdateManifest(
                             publisher = localIdentity,
-                            versionCode = 12,
-                            versionName = "11.2",
-                            artifactName = "nexus-v11.2.apk",
+                            versionCode = BuildConfig.VERSION_CODE,
+                            versionName = BuildConfig.VERSION_NAME,
+                            artifactName = "nexus-v${BuildConfig.VERSION_NAME}.apk",
                             artifactBytes = payload,
                             pushedBy = "human",
-                            releaseNote = "Unencrypted signed push — Path A/B compliant"
+                            releaseNote = "Unencrypted signed fork manifest — user discretion"
                         )
-                        val canInstall = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
                         val outcome = SignedUpdateEngine.verifyAndResolveInstall(
                             manifest = manifest,
                             artifactBytes = payload,
                             trustedPeerKeys = mapOf(localIdentity.fingerprintSha256 to localIdentity.publicKeyB64),
-                            canRequestPackageInstalls = canInstall
+                            canRequestPackageInstalls = false
                         )
                         lastUpdateOutcome = outcome
-                        onNotify("Update manifest signed (unencrypted) & verified.")
+                        onNotify("Signed fork manifest v${BuildConfig.VERSION_NAME} verified (no auto-install).")
                     },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("push_ecosystem_update_button")
                 ) {
-                    Text("Push Ecosystem Update", style = MaterialTheme.typography.labelSmall)
+                    Text("Fork Manifest", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
             lastUpdateOutcome?.let { out ->

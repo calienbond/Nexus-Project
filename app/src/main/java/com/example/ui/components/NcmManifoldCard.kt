@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.engine.NcmState
 import com.example.ui.theme.LocalRoleAccents
@@ -254,6 +255,28 @@ fun NcmManifoldCard(
                     accent = accents.main,
                     modifier = Modifier.weight(1f)
                 )
+            }
+
+            // Plain-English NCM Loop Explainer
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, accents.coder.copy(alpha = 0.28f)),
+                modifier = Modifier.fillMaxWidth().testTag("ncm_explainer_box")
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "How the NCM Loop works (plain English)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accents.coder
+                    )
+                    Text(
+                        "Each turn checks memory match (c), novelty (u), curiosity (e), and how synced Main/Coder/Reasoning/Engram are (R). High K pulls voices together; low K keeps them independent. 1× answers fast, 2× adds a self-check, 3× converges—without modifying model weights.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             // Recursive Depth Selector

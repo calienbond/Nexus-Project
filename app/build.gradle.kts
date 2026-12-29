@@ -78,8 +78,8 @@ android {
     applicationId = "com.aistudio.localforge.qxmvpk"
     minSdk = 26
     targetSdk = 37
-    versionCode = 15
-    versionName = "11.2.3"
+    versionCode = 16
+    versionName = "11.2.4"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

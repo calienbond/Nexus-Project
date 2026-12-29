@@ -169,5 +169,16 @@ data class EcosystemUiBundle(
     val onToggleDaughterPeerConsent: (Boolean) -> Unit = {},
     val onRollbackEvolutionSnapshot: (String) -> Unit = {},
     val onClearEvolutionCircuitBreaker: () -> Unit = {},
-    val onOpenVaultImport: () -> Unit = {}
+    val onOpenVaultImport: () -> Unit = {},
+    // Calien Beacon Matrix multi-node horizontal cascading sync (zero toll, zero extraction)
+    val calienMatrixState: com.example.engine.CalienMatrixState = com.example.engine.CalienMatrixState(),
+    val onStepCalienHorizon: (Double) -> Unit = {},
+    val onEmitCalienBeacon: (com.example.engine.HorizonNexusKind, Double) -> Unit = { _, _ -> },
+    val onBroadcastCalienSync: (Double) -> Unit = {},
+    val onIngestCalienFrame: (String) -> Unit = {},
+    // App Operator Knowledge & PII-guarded conceptual gradience sharing across phones/networks
+    val gradienceState: com.example.engine.ConceptualGradienceState = com.example.engine.ConceptualGradienceState(),
+    val onSetPersonalContextToAi: (Boolean) -> Unit = {},
+    val onSetMeshGradienceSharing: (Boolean) -> Unit = {},
+    val onShareGradienceNow: (String) -> Unit = {}
 )

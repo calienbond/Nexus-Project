@@ -222,7 +222,7 @@ fun AiPartnersAndWatchdogCard(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Auto-Reconnect Fallen Nodes", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                         Text(
-                            "Backoff probes (15s–5m) for stale mesh, dongle, GibberLink & Open AI nodes",
+                            "Backoff probes (15s–5m) for stale mesh, gateway, GibberLink & Open AI nodes",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

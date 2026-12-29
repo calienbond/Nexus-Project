@@ -224,7 +224,7 @@ fun NeighborWifiCard(
                         ) {
                             Icon(
                                 Icons.Filled.ContentCopy,
-                                contentDescription = "Copy Wi-Fi name Freewifi",
+                                contentDescription = "Copy Wi-Fi name",
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -246,7 +246,7 @@ fun NeighborWifiCard(
                         ) {
                             Icon(
                                 Icons.Filled.ContentCopy,
-                                contentDescription = "Copy Wi-Fi password Freewifi",
+                                contentDescription = "Copy Wi-Fi password",
                                 modifier = Modifier.size(18.dp)
                             )
                         }

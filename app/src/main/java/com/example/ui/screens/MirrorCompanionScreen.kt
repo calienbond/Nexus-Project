@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -359,6 +360,18 @@ fun MirrorCompanionScreen(
                 },
                 modifier = Modifier.testTag("mirror_two_way_voice_toggle")
             )
+            androidx.compose.material3.Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.testTag("mirror_blackboard_pill")
+            ) {
+                Text(
+                    text = "BB ∞ · ${engrams.size} ctx",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accents.custom,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
         }
 
         // Minimalist Composer
@@ -374,11 +387,17 @@ fun MirrorCompanionScreen(
                 onValueChange = { inputText = it },
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 54.dp)
                     .testTag("mirror_prompt_input"),
+                textStyle = MaterialTheme.typography.bodyMedium,
                 placeholder = { Text(stringResource(R.string.mirror_placeholder)) },
-                maxLines = 4,
+                minLines = 1,
+                maxLines = 5,
                 shape = RoundedCornerShape(20.dp),
                 colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    cursorColor = accents.reasoning,
                     focusedBorderColor = accents.reasoning,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,

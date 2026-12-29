@@ -225,7 +225,7 @@ fun OpenAiGibberTranslatorCard(
 
     fun sharePrivacySafeWorkPost() {
         val body = workNoteDraft.trim().ifBlank {
-            "Built on Freewifi (${MeshPrivacyGuard.LINK_CHAIN_WIRE}) — ${state.nodes.size} open AI node(s), GibberLink + Universal Translator ready."
+            "Built on Nexus Mesh (${MeshPrivacyGuard.LINK_CHAIN_WIRE}) — ${state.nodes.size} open AI node(s), GibberLink + Universal Translator ready."
         }
         val hits = MeshPrivacyGuard.findPersonalInfoViolations(body)
         if (hits.isNotEmpty()) {

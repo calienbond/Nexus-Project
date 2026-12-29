@@ -449,7 +449,8 @@ class OfflineMeshEngine(
         onPacket: (MeshPacket) -> Unit,
         onRawHeard: (peerId: String, text: String, senderIp: String) -> Unit = { _, _, _ -> },
         onDonglePeerHandshake: (peerId: String, label: String, senderIp: String) -> Unit = { _, _, _ -> },
-        onGibberLinkFrame: (frame: GibberLinkProtocol.Frame, senderIp: String) -> Unit = { _, _ -> }
+        onGibberLinkFrame: (frame: GibberLinkProtocol.Frame, senderIp: String) -> Unit = { _, _ -> },
+        onCalienFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> }
     ) {
         if (rxRunning) return
         rxRunning = true
@@ -520,6 +521,10 @@ class OfflineMeshEngine(
                         if (glFrame != null && glFrame.anonNodeId != anonSelf && !glFrame.anonNodeId.endsWith(selfSuffix)) {
                             onGibberLinkFrame(glFrame, senderIp)
                         }
+                        continue
+                    }
+                    if (raw.startsWith(CalienBeaconMatrixEngine.BEACON_PREFIX)) {
+                        onCalienFrame(raw, senderIp)
                         continue
                     }
                     val pkt = decodePacketJson(raw, MeshTransport.LAN_UDP.label, sharedPassphrase) ?: continue
@@ -739,6 +744,38 @@ class OfflineMeshEngine(
             } finally {
                 onComplete(ok)
             }
+        }
+    }
+
+    /**
+     * Broadcasts a zero-toll, zero-extraction `CALIEN1|` beacon or `CALIEN1|SYNC|` horizontal
+     * cascade frame over UDP :47470 using [MeshAutoCipherEngine].
+     */
+    fun sendCalienFrame(rawFrame: String, onComplete: (Boolean) -> Unit = {}) {
+        if (!rawFrame.startsWith(CalienBeaconMatrixEngine.BEACON_PREFIX)) {
+            onComplete(false)
+            return
+        }
+        thread(start = true, isDaemon = true, name = "NexusCalienTx") {
+            val ok = trySendRawBlocking(rawFrame)
+            if (ok) {
+                val cur = _state.value
+                val txPulse = MeshPacketPulse(
+                    id = "cal_${System.currentTimeMillis()}",
+                    fromPeerId = currentAnonNodeId(),
+                    toPeerId = "*",
+                    transport = MeshTransport.LAN_UDP.label,
+                    direction = "TX",
+                    label = if (rawFrame.startsWith(CalienHorizontalSyncEngine.SYNC_PREFIX)) "CALIEN1 sync" else "CALIEN1 beacon",
+                    timestampMs = System.currentTimeMillis()
+                )
+                _state.value = cur.copy(
+                    recentPulses = (listOf(txPulse) + cur.recentPulses).take(16),
+                    packetsSent = cur.packetsSent + 1,
+                    lastPacketNote = "TX ${txPulse.label} :$udpPort"
+                )
+            }
+            onComplete(ok)
         }
     }
 }

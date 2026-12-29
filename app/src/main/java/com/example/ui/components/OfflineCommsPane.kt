@@ -54,6 +54,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -820,59 +821,90 @@ fun OfflineCommsPane(
                 )
                 Spacer(Modifier.height(4.dp))
 
-                // Keyboard-safe Talk / Photo / File / Text Composer
-                Row(
+                // Spacious 2-row keyboard-safe composer so typed text is never squeezed on narrow phones
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .imePadding(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    IconButton(onClick = onToggleVoiceInput, modifier = Modifier.testTag("comms_mic_button")) {
-                        Icon(
-                            Icons.Filled.Mic,
-                            contentDescription = "Voice dictation",
-                            tint = if (isListeningVoice) accents.reasoning else MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = messageDraft,
+                            onValueChange = { messageDraft = it },
+                            placeholder = { Text("Message…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            minLines = 1,
+                            maxLines = 5,
+                            textStyle = MaterialTheme.typography.bodyMedium,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                cursorColor = accents.main,
+                                focusedBorderColor = accents.main,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp)
+                                .testTag("comms_message_input")
                         )
+                        IconButton(
+                            onClick = {
+                                if (messageDraft.isNotBlank()) {
+                                    onSendText(messageDraft.trim())
+                                    messageDraft = ""
+                                }
+                            },
+                            modifier = Modifier.testTag("comms_send_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = accents.main)
+                        }
                     }
-                    IconButton(
-                        onClick = {
-                            msgPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        },
-                        modifier = Modifier.testTag("comms_photo_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(Icons.Filled.Image, contentDescription = "Pick photo or video")
-                    }
-                    IconButton(
-                        onClick = {
-                            runCatching { msgCameraPicker.launch(null) }
-                                .onFailure { onNotify("No camera app available — use Photo Picker") }
-                        },
-                        modifier = Modifier.testTag("comms_camera_button")
-                    ) {
-                        Icon(Icons.Filled.CameraAlt, contentDescription = "Snap camera photo")
-                    }
-                    OutlinedTextField(
-                        value = messageDraft,
-                        onValueChange = { messageDraft = it },
-                        placeholder = { Text("Message…", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        minLines = 1,
-                        maxLines = 4,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("comms_message_input")
-                    )
-                    IconButton(
-                        onClick = {
-                            if (messageDraft.isNotBlank()) {
-                                onSendText(messageDraft.trim())
-                                messageDraft = ""
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onToggleVoiceInput, modifier = Modifier.testTag("comms_mic_button")) {
+                                Icon(
+                                    Icons.Filled.Mic,
+                                    contentDescription = "Voice dictation",
+                                    tint = if (isListeningVoice) accents.reasoning else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                        },
-                        modifier = Modifier.testTag("comms_send_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", tint = accents.main)
+                            IconButton(
+                                onClick = {
+                                    msgPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                },
+                                modifier = Modifier.testTag("comms_photo_button")
+                            ) {
+                                Icon(Icons.Filled.Image, contentDescription = "Pick photo or video")
+                            }
+                            IconButton(
+                                onClick = {
+                                    runCatching { msgCameraPicker.launch(null) }
+                                        .onFailure { onNotify("No camera app available — use Photo Picker") }
+                                },
+                                modifier = Modifier.testTag("comms_camera_button")
+                            ) {
+                                Icon(Icons.Filled.CameraAlt, contentDescription = "Snap camera photo")
+                            }
+                        }
+                        if (messageDraft.isNotEmpty()) {
+                            Text(
+                                "${messageDraft.length} chars",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                        }
                     }
                 }
             }

@@ -55,6 +55,19 @@ data class GatewayInterfaceStatus(
     val note: String = ""
 )
 
+enum class ParticipantTrustTier(val label: String) {
+    PENDING_REVIEW("Pending"),
+    LOCAL_MESH_ALLOWED("Local Only"),
+    INTERNET_SHARED("Share Net"),
+    REVOKED("Revoked")
+}
+
+data class LegacyWebBridgePolicy(
+    val allowStandardWebBridge: Boolean = false,
+    val requireOrbotForExternal: Boolean = true,
+    val keepLocalMeshIndependent: Boolean = true
+)
+
 data class GatewayParticipant(
     val nodeId: String,
     val label: String,
@@ -62,6 +75,7 @@ data class GatewayParticipant(
     val bytesTransferred: Long = 0L,
     val authorized: Boolean = false,
     val revoked: Boolean = false,
+    val trustTier: ParticipantTrustTier = ParticipantTrustTier.PENDING_REVIEW,
     val joinedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -121,6 +135,7 @@ data class NexusConnectivityGatewayState(
     val bytesTransferredTotal: Long = 0L,
     val sharingLimits: GatewaySharingLimits = GatewaySharingLimits(),
     val securityPolicy: GatewaySecurityPolicy = GatewaySecurityPolicy(),
+    val legacyWebBridge: LegacyWebBridgePolicy = LegacyWebBridgePolicy(),
     val dongleProfile: GatewayDongleHardwareProfile = GatewayDongleHardwareProfile(),
     val startedAtMs: Long = 0L,
     val architecturePipeline: String = "Upstream → Gateway Manager → Routing/NAT → Local AP → Nexus Participants"
@@ -275,21 +290,33 @@ object NexusConnectivityGatewayEngine {
             bytesTransferred = existing?.bytesTransferred ?: 0L,
             authorized = true,
             revoked = false,
+            trustTier = ParticipantTrustTier.INTERNET_SHARED,
             joinedAtMs = existing?.joinedAtMs ?: nowMs
         )
         val list = state.participants.filterNot { it.nodeId == cleanId } + updated
         return state.copy(participants = list)
     }
 
-    fun revokeParticipant(
+    fun setParticipantTrustTier(
         state: NexusConnectivityGatewayState,
-        nodeId: String
+        nodeId: String,
+        tier: ParticipantTrustTier
     ): NexusConnectivityGatewayState {
         val next = state.participants.map { p ->
-            if (p.nodeId == nodeId) p.copy(authorized = false, revoked = true) else p
+            if (p.nodeId != nodeId) p
+            else p.copy(
+                trustTier = tier,
+                authorized = tier == ParticipantTrustTier.LOCAL_MESH_ALLOWED || tier == ParticipantTrustTier.INTERNET_SHARED,
+                revoked = tier == ParticipantTrustTier.REVOKED
+            )
         }
         return state.copy(participants = next)
     }
+
+    fun revokeParticipant(
+        state: NexusConnectivityGatewayState,
+        nodeId: String
+    ): NexusConnectivityGatewayState = setParticipantTrustTier(state, nodeId, ParticipantTrustTier.REVOKED)
 
     fun recordTransferBytes(
         state: NexusConnectivityGatewayState,

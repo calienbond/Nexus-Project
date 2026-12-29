@@ -72,6 +72,24 @@ object SharedBlackboard {
         return sb.toString().trim()
     }
 
+    data class BlackboardPullStats(
+        val contextBlock: String,
+        val pulledCount: Int,
+        val totalActiveCount: Int
+    )
+
+    fun autoPullStats(
+        entries: List<BlackboardEntry>,
+        query: String,
+        maxPromptChars: Int = 2400
+    ): BlackboardPullStats {
+        val active = entries.filterNot { it.tombstoned }
+        if (active.isEmpty()) return BlackboardPullStats("", 0, 0)
+        val block = autoPullContext(active, query, maxPromptChars)
+        val pulled = block.lineSequence().count { it.startsWith("- [") }
+        return BlackboardPullStats(block, pulled, active.size)
+    }
+
     /**
      * Appends an entry while keeping lineage: when full, oldest active entries are
      * archived to [overflowArchiveFile] (if supplied) and replaced with a compact tombstone marker

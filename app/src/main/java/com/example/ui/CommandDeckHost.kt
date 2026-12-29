@@ -380,6 +380,8 @@ private fun collectEcosystemUiBundle(
     val homeMaximizerState by viewModel.homeMaximizerState.collectAsStateWithLifecycle()
     val evolutionState by viewModel.evolutionState.collectAsStateWithLifecycle()
     val portal47880Running by viewModel.portal47880Running.collectAsStateWithLifecycle()
+    val calienMatrixState by viewModel.calienMatrix.collectAsStateWithLifecycle()
+    val gradienceState by viewModel.gradienceState.collectAsStateWithLifecycle()
     return buildEcosystemUiBundle(
         viewModel = viewModel,
         watchdogState = watchdogState,
@@ -408,6 +410,8 @@ private fun collectEcosystemUiBundle(
         homeMaximizerState = homeMaximizerState,
         evolutionState = evolutionState,
         portal47880Running = portal47880Running,
+        calienMatrixState = calienMatrixState,
+        gradienceState = gradienceState,
         onSetShowCommandDeck = onSetShowCommandDeck,
         onNavigateRoute = onNavigateRoute
     )
@@ -441,6 +445,8 @@ private fun buildEcosystemUiBundle(
     homeMaximizerState: com.example.engine.HomeMaximizerState,
     evolutionState: com.example.engine.LoadOrderAndEvolutionState,
     portal47880Running: Boolean,
+    calienMatrixState: com.example.engine.CalienMatrixState,
+    gradienceState: com.example.engine.ConceptualGradienceState,
     onSetShowCommandDeck: (Boolean) -> Unit,
     onNavigateRoute: (String) -> Unit
 ): EcosystemUiBundle = EcosystemUiBundle(
@@ -602,5 +608,14 @@ private fun buildEcosystemUiBundle(
         onSetShowCommandDeck(false)
         viewModel.setMirrorMode(false)
         onNavigateRoute(ROUTE_GGUF_VAULT)
-    }
+    },
+    calienMatrixState = calienMatrixState,
+    onStepCalienHorizon = viewModel::stepCalienHorizon,
+    onEmitCalienBeacon = viewModel::emitCalienBeacon,
+    onBroadcastCalienSync = viewModel::broadcastCalienHorizontalSync,
+    onIngestCalienFrame = { frame -> viewModel.ingestCalienSyncFrame(frame, allowRelay = true, silent = false) },
+    gradienceState = gradienceState,
+    onSetPersonalContextToAi = viewModel::setPersonalContextToAi,
+    onSetMeshGradienceSharing = viewModel::setMeshGradienceSharing,
+    onShareGradienceNow = viewModel::shareConceptualGradienceNow
 )

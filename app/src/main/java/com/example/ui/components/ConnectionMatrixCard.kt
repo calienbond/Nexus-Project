@@ -182,7 +182,7 @@ fun ConnectionMatrixCard(
                 ) {
                     Icon(Icons.Filled.Podcasts, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Pulse Freewifi", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    Text("Pulse Mesh", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
 

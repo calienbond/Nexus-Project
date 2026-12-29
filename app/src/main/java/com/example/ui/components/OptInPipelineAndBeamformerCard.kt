@@ -329,6 +329,14 @@ fun OptInPipelineAndBeamformerCard(
                             )
                         }
 
+                        // Plain-English Mic Array Explainer
+                        Text(
+                            "Delay-and-sum listens louder in the direction you aim (steering angle) using the gap between two mics (mic spacing). If your phone only exposes one mic, it runs honest mono mode with no fake direction estimate.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("beamformer_explainer_text")
+                        )
+
                         // Polar gain arc Canvas (-90°..+90°)
                         BeamformerPolarArcCanvas(
                             polarResponse = beamformerState.polarResponse,

@@ -153,6 +153,8 @@ fun RouterChatScreen(
     onFeedbackMessage: (ChatMessageEntity, Boolean) -> Unit = { _, _ -> },
     allowExtendedResponses: Boolean = false,
     onToggleExtendedResponses: (Boolean) -> Unit = {},
+    personalContextEnabled: Boolean = true,
+    onTogglePersonalContext: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -265,14 +267,55 @@ fun RouterChatScreen(
             }
         }
 
-        // Quick Deck Strip — surfaces all connected tools (Hub, Photo Lab, Math, Voice Tuner, Export)
+        // Quick Deck Strip — surfaces 1-tap context controls & connected tools (Hub, Photo Lab, Math, Voice Tuner, Export)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            FilterChip(
+                selected = personalContextEnabled,
+                onClick = { onTogglePersonalContext(!personalContextEnabled) },
+                label = {
+                    Text(
+                        text = if (personalContextEnabled) "Ctx ON" else "Ctx OFF",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                modifier = Modifier.testTag("chat_ai_context_toggle")
+            )
+            FilterChip(
+                selected = allowExtendedResponses,
+                onClick = { onToggleExtendedResponses(!allowExtendedResponses) },
+                label = {
+                    Text(
+                        text = if (allowExtendedResponses) "∞ ON" else "∞ Limit",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                },
+                modifier = Modifier.testTag("chat_unlimited_toggle_chip")
+            )
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.testTag("chat_blackboard_pill")
+            ) {
+                Text(
+                    text = "BB ∞",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accents.custom,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
             FilterChip(
                 selected = false,
                 onClick = { onOpenDeckTab(CommandDeckTab.HUB) },
@@ -637,12 +680,15 @@ fun RouterChatScreen(
                         .padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 54.dp)
                             .testTag("chat_prompt_input"),
+                        textStyle = MaterialTheme.typography.bodyMedium,
                         placeholder = {
                             Text(
                                 text = stringResource(R.string.chat_placeholder),
@@ -652,9 +698,12 @@ fun RouterChatScreen(
                             )
                         },
                         minLines = 1,
-                        maxLines = 5,
+                        maxLines = 6,
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            cursorColor = MaterialTheme.colorScheme.primary,
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
                             unfocusedBorderColor = MaterialTheme.colorScheme.outline,
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -667,7 +716,10 @@ fun RouterChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             IconButton(
                                 onClick = {
                                     photoPickerLauncher.launch(
@@ -682,21 +734,6 @@ fun RouterChatScreen(
                                     tint = if (attachedImage != null) accents.coder else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-
-                            androidx.compose.material3.FilterChip(
-                                selected = allowExtendedResponses,
-                                onClick = { onToggleExtendedResponses(!allowExtendedResponses) },
-                                label = {
-                                    Text(
-                                        if (allowExtendedResponses) "∞ ON" else "∞ Limit",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("chat_unlimited_toggle_chip")
-                            )
 
                             IconButton(
                                 onClick = {

@@ -111,7 +111,7 @@ fun TrainingConsentDialog(
                 )
                 ConsentToggleRow(
                     title = "Anonymous network & mesh telemetry",
-                    subtitle = "Link chain, peer counts, dongle LAN & Open AI node status",
+                    subtitle = "Link chain, peer counts, gateway LAN & Open AI node status",
                     checked = draft.shareNetworkTelemetry,
                     testTag = "consent_toggle_network",
                     onCheckedChange = { draft = draft.copy(shareNetworkTelemetry = it) }

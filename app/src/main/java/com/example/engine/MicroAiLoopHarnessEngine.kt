@@ -167,6 +167,31 @@ object MicroAiLoopHarnessEngine {
         }
     }
 
+    /**
+     * Horizon-enhanced N=3 predicate incorporating multiplicative inverse mirror stability
+     * (1*(1/x)=1) and Var(ω)>0 multilarity check, treating remainder Ex(P) as next food.
+     */
+    fun evaluateHorizonAwarePredicate(
+        currentCycle: Int,
+        p1: Double,
+        p2: Double,
+        ledger: List<DistilledFailure>,
+        mirrorX: Double,
+        varOmega: Double,
+        maxCycles: Int = HARD_MAX_CYCLES
+    ): LoopPredicateDecision {
+        val base = evaluatePredicate(currentCycle, p1, p2, ledger, maxCycles)
+        val mirrorErr = CalienBeaconMatrixEngine.multiplicativeInverseResidual(mirrorX)
+        if (mirrorErr > 1e-6) {
+            return base.copy(
+                action = LoopAction.ESCALATE_TO_HUMAN,
+                reason = "Mirror inverse instability (|x·(1/x)-1|=${"%.2e".format(mirrorErr)}) — check source≠copy before redrafting."
+            )
+        }
+        val omegaNote = if (varOmega > 0.0) "Var(ω)=${"%.3f".format(varOmega)} distinct" else "Var(ω)=0 (re-seed diversity)"
+        return base.copy(reason = "${base.reason} · [$omegaNote · Ex(P)→next seed]")
+    }
+
     /** Armor 1: Constrained decoding / slot check ensuring required keys are present. */
     fun validateConstrainedSlot(output: String, requiredKeys: List<String>): ConstrainedSlotCheck {
         if (requiredKeys.isEmpty()) return ConstrainedSlotCheck(true, emptyList(), "No required keys.")

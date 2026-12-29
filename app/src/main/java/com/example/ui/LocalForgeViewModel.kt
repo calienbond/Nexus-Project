@@ -178,6 +178,14 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     val evolutionState: StateFlow<com.example.engine.LoadOrderAndEvolutionState> = _evolutionState.asStateFlow()
     private val _portal47880Running = MutableStateFlow(false)
     val portal47880Running: StateFlow<Boolean> = _portal47880Running.asStateFlow()
+    private val _calienMatrix = MutableStateFlow(
+        com.example.engine.NexusPersistentStateStore.loadCalienMatrix(application)
+    )
+    val calienMatrix: StateFlow<com.example.engine.CalienMatrixState> = _calienMatrix.asStateFlow()
+    private val _gradienceState = MutableStateFlow(
+        com.example.engine.NexusPersistentStateStore.loadGradiencePrefs(application)
+    )
+    val gradienceState: StateFlow<com.example.engine.ConceptualGradienceState> = _gradienceState.asStateFlow()
     private val localBrowserPortalServer = com.example.engine.LocalBrowserPortalServer {
         val snap = com.example.engine.ConnectivityFabricEngine.evaluate(
             com.example.engine.ConnectivityFabricInput(
@@ -835,9 +843,172 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                     viewModelScope.launch {
                         handleIncomingGibberLinkFrame(frame, "LAN_UDP ($senderIp)")
                     }
+                },
+                onCalienFrame = { rawFrame, _ ->
+                    viewModelScope.launch {
+                        ingestCalienSyncFrame(rawFrame, allowRelay = true, silent = true)
+                    }
                 }
             )
             logLiveEvent("LAN/Hotspot UDP mesh listening on :${meshState.value.udpPort}")
+        }
+    }
+
+    fun stepCalienHorizon(mirrorX: Double) {
+        val next = com.example.engine.CalienBeaconMatrixEngine.stepHorizon(
+            _calienMatrix.value.copy(mirrorX = mirrorX)
+        )
+        _calienMatrix.value = next
+        com.example.engine.NexusPersistentStateStore.saveCalienMatrix(getApplication(), next)
+        _snackbars.tryEmit("Stepped Horizon cascade #${next.stepIndex} (history=${next.history.size})")
+    }
+
+    fun emitCalienBeacon(nexus: com.example.engine.HorizonNexusKind, mirrorX: Double) {
+        val senderId = offlineMeshEngine.currentAnonNodeId().ifBlank { "nexus-horizon" }
+        val state = _calienMatrix.value.copy(mirrorX = mirrorX)
+        val frame = com.example.engine.CalienBeaconMatrixEngine.emitBeacon(senderId, state, nexus)
+        val updated = state.copy(lastBeaconFrame = frame.wireFrame)
+        _calienMatrix.value = updated
+        com.example.engine.NexusPersistentStateStore.saveCalienMatrix(getApplication(), updated)
+        if (!_airGapState.value.airGap.airGapped) {
+            offlineMeshEngine.sendCalienFrame(frame.wireFrame)
+        }
+        _snackbars.tryEmit("Emitted CALIEN1| (${nexus.title}, CRC ${frame.crc32Hex}, toll=0, exit=1)")
+    }
+
+    fun broadcastCalienHorizontalSync(mirrorX: Double) {
+        val senderId = offlineMeshEngine.currentAnonNodeId().ifBlank { "nexus-horizon" }
+        val current = _calienMatrix.value.copy(mirrorX = mirrorX)
+        val packet = com.example.engine.CalienHorizontalSyncEngine.buildSyncPacket(
+            originId = senderId,
+            state = current,
+            ttl = com.example.engine.CalienHorizontalSyncEngine.DEFAULT_TTL
+        )
+        val updated = current.copy(
+            lastBeaconFrame = packet.wireFrame,
+            seenSyncIds = (current.seenSyncIds + packet.packetId).toList().takeLast(128).toSet(),
+            syncPacketsEmitted = current.syncPacketsEmitted + 1
+        )
+        _calienMatrix.value = updated
+        com.example.engine.NexusPersistentStateStore.saveCalienMatrix(getApplication(), updated)
+        if (_airGapState.value.airGap.airGapped) {
+            _snackbars.tryEmit("Air-Gap ON — CALIEN1|SYNC| framed locally (CRC ${packet.crc32Hex}, toll=0, ext=0).")
+            return
+        }
+        offlineMeshEngine.sendCalienFrame(packet.wireFrame) { ok ->
+            _snackbars.tryEmit(
+                if (ok) "Cascaded CALIEN1|SYNC| (${packet.offers.size} nexi, ttl=${packet.ttl}, toll=0, ext=0)"
+                else "CALIEN1|SYNC| framed locally (CRC ${packet.crc32Hex}); no active LAN broadcast."
+            )
+        }
+    }
+
+    fun ingestCalienSyncFrame(
+        rawFrame: String,
+        allowRelay: Boolean = true,
+        silent: Boolean = false
+    ) {
+        val trimmed = rawFrame.trim()
+        val selfId = offlineMeshEngine.currentAnonNodeId().ifBlank { "nexus-horizon" }
+        val result = if (trimmed.startsWith(com.example.engine.CalienHorizontalSyncEngine.SYNC_PREFIX)) {
+            when (val parsed = com.example.engine.CalienHorizontalSyncEngine.parseSyncPacket(trimmed)) {
+                is com.example.engine.VerifyResult.Accepted ->
+                    com.example.engine.CalienHorizontalSyncEngine.mergeHorizontalCascade(
+                        localState = _calienMatrix.value,
+                        incoming = parsed.value,
+                        localNodeId = selfId
+                    )
+                is com.example.engine.VerifyResult.Rejected -> {
+                    val cur = _calienMatrix.value
+                    com.example.engine.HorizontalSyncMergeResult(
+                        nextState = cur.copy(syncPacketsRejected = cur.syncPacketsRejected + 1),
+                        accepted = false,
+                        replayed = false,
+                        reason = "Rejected: ${parsed.reason}"
+                    )
+                }
+            }
+        } else {
+            when (val parsed = com.example.engine.CalienBeaconMatrixEngine.parseBeacon(trimmed)) {
+                is com.example.engine.VerifyResult.Accepted ->
+                    com.example.engine.CalienHorizontalSyncEngine.mergeSingleBeacon(
+                        localState = _calienMatrix.value,
+                        frame = parsed.value,
+                        localNodeId = selfId
+                    )
+                is com.example.engine.VerifyResult.Rejected -> {
+                    val cur = _calienMatrix.value
+                    com.example.engine.HorizontalSyncMergeResult(
+                        nextState = cur.copy(syncPacketsRejected = cur.syncPacketsRejected + 1),
+                        accepted = false,
+                        replayed = false,
+                        reason = "Rejected: ${parsed.reason}"
+                    )
+                }
+            }
+        }
+        _calienMatrix.value = result.nextState
+        com.example.engine.NexusPersistentStateStore.saveCalienMatrix(getApplication(), result.nextState)
+        if (allowRelay && result.relayFrame != null && !_airGapState.value.airGap.airGapped) {
+            offlineMeshEngine.sendCalienFrame(result.relayFrame)
+        }
+        if (!silent || result.accepted) {
+            logLiveEvent(result.reason)
+            if (!silent) _snackbars.tryEmit(result.reason)
+        }
+    }
+
+    fun setPersonalContextToAi(enabled: Boolean) {
+        val next = _gradienceState.value.copy(
+            sharePersonalToLocalAi = enabled,
+            lastSharedNote = if (enabled) "Personal context → local AI ON (engrams & BB ∞ active)." else "Personal context → local AI PAUSED (app manual stays on)."
+        )
+        _gradienceState.value = next
+        setAutoContextEnabled(enabled)
+        com.example.engine.NexusPersistentStateStore.saveGradiencePrefs(getApplication(), next)
+        _snackbars.tryEmit(next.lastSharedNote)
+    }
+
+    fun setMeshGradienceSharing(enabled: Boolean) {
+        val next = _gradienceState.value.copy(
+            shareGradienceAcrossMesh = enabled,
+            lastSharedNote = if (enabled) "Consented mesh gradience ON (PII-guarded, toll=0, ext=0)." else "Mesh gradience OFF (local-only)."
+        )
+        _gradienceState.value = next
+        com.example.engine.NexusPersistentStateStore.saveGradiencePrefs(getApplication(), next)
+        _snackbars.tryEmit(next.lastSharedNote)
+    }
+
+    fun shareConceptualGradienceNow(note: String = "") {
+        val cur = _gradienceState.value
+        when (
+            val res = com.example.engine.AppOperatorKnowledgeEngine.prepareGradienceShare(
+                state = cur,
+                calienState = _calienMatrix.value,
+                originId = offlineMeshEngine.currentAnonNodeId().ifBlank { "nexus-horizon" },
+                airGapped = _airGapState.value.airGap.airGapped,
+                optionalNote = note
+            )
+        ) {
+            is com.example.engine.GradienceShareResult.Blocked -> {
+                val next = cur.copy(
+                    blockedPiiCount = cur.blockedPiiCount + if (res.piiViolation) 1 else 0,
+                    lastSharedNote = res.reason
+                )
+                _gradienceState.value = next
+                com.example.engine.NexusPersistentStateStore.saveGradiencePrefs(getApplication(), next)
+                _snackbars.tryEmit(res.reason)
+            }
+            is com.example.engine.GradienceShareResult.Ready -> {
+                offlineMeshEngine.sendCalienFrame(res.wireFrame)
+                val next = cur.copy(
+                    sharedCount = cur.sharedCount + 1,
+                    lastSharedNote = res.summary
+                )
+                _gradienceState.value = next
+                com.example.engine.NexusPersistentStateStore.saveGradiencePrefs(getApplication(), next)
+                _snackbars.tryEmit(res.summary)
+            }
         }
     }
 
@@ -4216,6 +4387,18 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         ) {
             flushDongleStoreForwardQueue()
         }
+        // Sync Calien Beacon horizontal cascade during watchdog sweeps (zero toll, zero extraction).
+        if (meshState.value.isLanMeshRunning &&
+            !_airGapState.value.airGap.airGapped &&
+            (_calienMatrix.value.peerBeacons.isNotEmpty() || manual)
+        ) {
+            val pkt = com.example.engine.CalienHorizontalSyncEngine.buildSyncPacket(
+                originId = offlineMeshEngine.currentAnonNodeId().ifBlank { "nexus-horizon" },
+                state = _calienMatrix.value,
+                ttl = com.example.engine.CalienHorizontalSyncEngine.DEFAULT_TTL
+            )
+            offlineMeshEngine.sendCalienFrame(pkt.wireFrame)
+        }
         val glTick = gibberController.checkTimeoutAndRetries(nowMs, curW.powerPrivacyMode)
         if (glTick.state != _gibberSessionState.value) {
             _gibberSessionState.value = glTick.state
@@ -6013,18 +6196,35 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             ?.let { "Persistent State Context: $it" }
             .orEmpty()
         val capDirective = com.example.engine.AgentActionBridge.buildCapabilityDirective(roleObj, roleProfile)
+        val grad = _gradienceState.value
+        val allowPersonal = _autoContextEnabled.value && grad.sharePersonalToLocalAi
+        val appManualDirective = com.example.engine.AppOperatorKnowledgeEngine.buildAppManualDirective(
+            modelCount = models.value.size,
+            meshPeerCount = meshState.value.peers.size,
+            calienState = _calienMatrix.value,
+            airGapped = _airGapState.value.airGap.airGapped,
+            gradienceState = grad
+        )
         val packet = ContextChainEngine.assemblePromptContext(
             baseSystemPrompt = baseSystem,
             query = latestUserText,
             activeProjectSummary = activeProjectSummary,
-            recalledEngrams = recalled,
-            blackboard = _blackboard.value,
+            recalledEngrams = if (allowPersonal) recalled else emptyList(),
+            blackboard = if (allowPersonal) _blackboard.value else emptyList(),
             scalars = scalars,
             ncmState = currentNcm,
             sliceConfig = _toroidalConfig.value,
-            autoContextEnabled = _autoContextEnabled.value,
+            autoContextEnabled = allowPersonal,
             voiceDirective = if (systemPromptOverride == null) voiceDirective else null,
-            coupledDirective = listOf(preEval.contextDirective, persistentContextDirective, freedomDirective, coupledParams.mathDirective, capDirective, ecosystemBrief)
+            coupledDirective = listOf(
+                appManualDirective,
+                preEval.contextDirective,
+                if (allowPersonal) persistentContextDirective else "",
+                freedomDirective,
+                coupledParams.mathDirective,
+                capDirective,
+                if (allowPersonal) ecosystemBrief else ""
+            )
                 .filter { it.isNotBlank() }
                 .joinToString("\n\n"),
             modelRole = model.role
