@@ -180,5 +180,23 @@ data class EcosystemUiBundle(
     val gradienceState: com.example.engine.ConceptualGradienceState = com.example.engine.ConceptualGradienceState(),
     val onSetPersonalContextToAi: (Boolean) -> Unit = {},
     val onSetMeshGradienceSharing: (Boolean) -> Unit = {},
-    val onShareGradienceNow: (String) -> Unit = {}
+    val onShareGradienceNow: (String) -> Unit = {},
+    // Compact Gene Exchange (opt_in_send ∧ staged_receive ∧ approve_merge), Live UI Tuner & Overseer Auto-Tune
+    val geneExchangeState: com.example.engine.GeneExchangeState = com.example.engine.GeneExchangeState(),
+    val onToggleGeneShareOptIn: (String, Boolean) -> Unit = { _, _ -> },
+    val onSendOptInGene: (String) -> Unit = {},
+    val onStageGeneFrame: (String) -> Unit = {},
+    val onApproveStagedGene: (String) -> Unit = {},
+    val onDismissStagedGene: (String) -> Unit = {},
+    val onRollbackGeneMerge: () -> Unit = {},
+    val onRecordGeneTrial: (String, com.example.engine.GeneOutcome) -> Unit = { _, _ -> },
+    val uiManifest: com.example.engine.UiManifest = com.example.engine.UiManifest(),
+    val onUpdateLiveUi: (String, String) -> Unit = { _, _ -> },
+    val onResetLiveUi: () -> Unit = {},
+    val onOpenCommandTerminal: () -> Unit = {},
+    val overseerTuneProfile: com.example.engine.OverseerTuneProfile = com.example.engine.OverseerTuneProfile(),
+    val overseerTuneProposal: com.example.engine.OverseerTuneProposal? = null,
+    val onSampleOverseerTune: () -> Unit = {},
+    val onApplyOverseerTune: () -> Unit = {},
+    val onRevertOverseerTune: () -> Unit = {}
 )

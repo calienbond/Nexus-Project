@@ -21,7 +21,13 @@ enum class AgentCapability(val label: String) {
     PRUNE_ENGRAMS("Prune unpinned memory"),
     UPDATE_TUNING("Update equations"),
     STAGE_SELF_UPDATE("Stage self-updates"),
-    NETWORK_DIAGNOSTICS("Read network state")
+    NETWORK_DIAGNOSTICS("Read network state"),
+    CODE_WORKSPACE("Code Forge workspace"),
+    NAVIGATE_APP("Navigate tabs & deck"),
+    OPEN_INTERNET_BRIDGE("Request open-internet links"),
+    PERSIST_STATE("Persist notes & ∅ lineage"),
+    UPDATE_LIVE_UI("Update live UI manifest"),
+    EVOLVE_GENES("Record Gene trial outcomes")
 }
 
 data class RolePermissionProfile(
@@ -38,6 +44,12 @@ sealed class ParsedAgentAction {
     data class AddEngram(val title: String, val summary: String, val domain: String = "REASONING_INSIGHT") : ParsedAgentAction()
     data class UpdateEquations(val tempExpr: String?, val maxTokensExpr: String?, val repeatExpr: String?) : ParsedAgentAction()
     data class StageUpdateNote(val note: String) : ParsedAgentAction()
+    data class WriteCodeFile(val relativePath: String, val code: String) : ParsedAgentAction()
+    data class NavigateApp(val target: String) : ParsedAgentAction()
+    data class OpenInternetUrl(val url: String, val purpose: String = "") : ParsedAgentAction()
+    data class PersistState(val title: String, val note: String) : ParsedAgentAction()
+    data class UpdateLiveUi(val patches: Map<String, String>) : ParsedAgentAction()
+    data class RecordGeneTrial(val geneId: String, val outcome: GeneOutcome, val note: String = "") : ParsedAgentAction()
 }
 
 data class AgentActionRecord(
@@ -78,7 +90,37 @@ object AgentActionBridge {
     private const val LOG_FILE = "agent_action_log.json"
     private const val MAX_LOG = 40
 
-    private val tagRegex = Regex("""\[(NEXUS_[A-Z_]+):\s*([^\]]{1,420})\]""")
+    private val tagRegex = Regex("""\[(NEXUS_[A-Z_]+):\s*([^\]]{1,1200})\]""")
+    private val blockedExtensions = setOf(".dex", ".jar", ".so", ".apk", ".aab", ".sh", ".bin", ".exe")
+
+    /**
+     * Validates a relative Forge workspace path. Rejects traversal, absolute paths,
+     * control chars, and executable binary extensions (no DCL / native code injection).
+     */
+    fun sanitizeWorkspacePath(raw: String): String? {
+        val clean = raw.trim().replace('\\', '/').removePrefix("./")
+        if (clean.isBlank() || clean.length > 120) return null
+        if (clean.startsWith("/") || clean.contains("..") || clean.contains('\u0000')) return null
+        if (clean.any { it.code < 32 }) return null
+        val lower = clean.lowercase()
+        if (blockedExtensions.any { lower.endsWith(it) }) return null
+        return clean
+    }
+
+    /**
+     * Validates an explicit open-internet link request. Allows only `http://` or `https://`
+     * with a non-blank host; blocks `file://`, `javascript:`, `content://`, and `intent://`.
+     */
+    fun validateInternetUrl(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.length !in 10..320 || clean.any { it.isWhitespace() || it.code < 32 }) return null
+        val lower = clean.lowercase()
+        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+        val afterScheme = clean.substringAfter("://")
+        val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (host.isBlank() || !host.contains('.') && host != "localhost" && !host.startsWith("127.")) return null
+        return clean
+    }
 
     fun parseActions(assistantText: String): List<ParsedAgentAction> {
         val out = mutableListOf<ParsedAgentAction>()
@@ -124,21 +166,90 @@ object AgentActionBridge {
                     }
                 }
                 "NEXUS_STAGE_NOTE" -> out += ParsedAgentAction.StageUpdateNote(body.take(180))
+                "NEXUS_WRITE_CODE" -> {
+                    val idx = body.indexOf('|')
+                    if (idx > 0) {
+                        val safePath = sanitizeWorkspacePath(body.substring(0, idx))
+                        val code = body.substring(idx + 1).trim()
+                        if (safePath != null && code.isNotBlank()) {
+                            out += ParsedAgentAction.WriteCodeFile(safePath, code.take(1000))
+                        }
+                    }
+                }
+                "NEXUS_NAVIGATE" -> {
+                    val target = body.lowercase().trim().take(24)
+                    if (target.isNotBlank()) out += ParsedAgentAction.NavigateApp(target)
+                }
+                "NEXUS_OPEN_URL" -> {
+                    val parts = body.split('|', limit = 2).map { it.trim() }
+                    val safeUrl = validateInternetUrl(parts[0])
+                    if (safeUrl != null) {
+                        out += ParsedAgentAction.OpenInternetUrl(
+                            url = safeUrl,
+                            purpose = parts.getOrNull(1).orEmpty().take(120)
+                        )
+                    }
+                }
+                "NEXUS_PERSIST" -> {
+                    val parts = body.split('|', limit = 2).map { it.trim() }
+                    if (parts.size >= 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                        out += ParsedAgentAction.PersistState(
+                            title = parts[0].take(64),
+                            note = parts[1].take(320)
+                        )
+                    }
+                }
+                "NEXUS_UI_UPDATE" -> {
+                    val kv = body.split('|').mapNotNull { seg ->
+                        val eq = seg.indexOf('=')
+                        if (eq > 0) seg.substring(0, eq).trim() to seg.substring(eq + 1).trim()
+                        else null
+                    }.toMap()
+                    if (kv.isNotEmpty()) {
+                        out += ParsedAgentAction.UpdateLiveUi(kv)
+                    }
+                }
+                "NEXUS_GENE_TRIAL" -> {
+                    val parts = body.split('|').map { it.trim() }
+                    val gid = parts.getOrNull(0).orEmpty().uppercase()
+                    val outcome = when (parts.getOrNull(1).orEmpty().uppercase()) {
+                        "WIN", "PASS", "OK" -> GeneOutcome.WIN
+                        "FAIL", "ERR" -> GeneOutcome.FAIL
+                        "REVERT", "UNDO" -> GeneOutcome.REVERT
+                        else -> null
+                    }
+                    if (gid.isNotBlank() && outcome != null) {
+                        out += ParsedAgentAction.RecordGeneTrial(
+                            geneId = gid.take(24),
+                            outcome = outcome,
+                            note = parts.getOrNull(2).orEmpty().take(120)
+                        )
+                    }
+                }
             }
         }
         return out
     }
 
     /** Formats granted capabilities and structured action syntax injected into GGUF prompts. */
-    fun buildCapabilityDirective(role: ModelRole, profile: RolePermissionProfile): String {
+    fun buildCapabilityDirective(
+        role: ModelRole,
+        profile: RolePermissionProfile,
+        airGapped: Boolean = false
+    ): String {
         val grantedLabels = profile.granted.joinToString(", ") { it.name }
+        val netPosture = if (airGapped) {
+            "AIR-GAP ON (open-internet requests blocked locally)"
+        } else {
+            "OFFLINE-FIRST (explicit user-reviewed http/https link requests allowed)"
+        }
         val lines = mutableListOf(
-            "ROLE PERMISSIONS (${role.label} slot): [$grantedLabels].",
-            "All edits are audited and reversible by the human partner. Never overwrite baseline silently."
+            "ROLE PERMISSIONS (${role.label} slot): [$grantedLabels]. Net: $netPosture.",
+            "All edits are audited and reversible by the human partner. Never overwrite baseline silently. No arbitrary OS shell, .dex/.so DCL, or silent background network exfiltration."
         )
         val cmds = mutableListOf<String>()
         if (profile.has(AgentCapability.PIN_ENGRAMS)) {
-            cmds += "[NEXUS_PIN: exact or partial title] / [NEXUS_UNPIN: title]"
+            cmds += "[NEXUS_PIN: title] / [NEXUS_UNPIN: title]"
         }
         if (profile.has(AgentCapability.EDIT_ENGRAMS)) {
             cmds += "[NEXUS_EDIT_ENGRAM: title | updated summary]"
@@ -155,8 +266,26 @@ object AgentActionBridge {
         if (profile.has(AgentCapability.STAGE_SELF_UPDATE)) {
             cmds += "[NEXUS_STAGE_NOTE: update proposal summary]"
         }
+        if (profile.has(AgentCapability.CODE_WORKSPACE)) {
+            cmds += "[NEXUS_WRITE_CODE: rel/path.html | code]"
+        }
+        if (profile.has(AgentCapability.NAVIGATE_APP)) {
+            cmds += "[NEXUS_NAVIGATE: router|forge|engrams|vault|hub|comms|globe|resonance|photo|math|voice|ring]"
+        }
+        if (profile.has(AgentCapability.OPEN_INTERNET_BRIDGE)) {
+            cmds += "[NEXUS_OPEN_URL: https://example.org | purpose]"
+        }
+        if (profile.has(AgentCapability.PERSIST_STATE)) {
+            cmds += "[NEXUS_PERSIST: title | state note]"
+        }
+        if (profile.has(AgentCapability.UPDATE_LIVE_UI)) {
+            cmds += "[NEXUS_UI_UPDATE: accent=emerald | corners=18 | fontScale=1.05]"
+        }
+        if (profile.has(AgentCapability.EVOLVE_GENES)) {
+            cmds += "[NEXUS_GENE_TRIAL: G_ID | WIN|FAIL|REVERT]"
+        }
         if (cmds.isNotEmpty()) {
-            lines += "To execute a permitted local action, include exact tag(s): " + cmds.joinToString(" ; ")
+            lines += "Permitted action tags: " + cmds.joinToString(" ; ")
         }
         return lines.joinToString("\n")
     }
@@ -168,6 +297,12 @@ object AgentActionBridge {
         is ParsedAgentAction.AddEngram -> profile.has(AgentCapability.ADD_ENGRAMS)
         is ParsedAgentAction.UpdateEquations -> profile.has(AgentCapability.UPDATE_TUNING)
         is ParsedAgentAction.StageUpdateNote -> profile.has(AgentCapability.STAGE_SELF_UPDATE)
+        is ParsedAgentAction.WriteCodeFile -> profile.has(AgentCapability.CODE_WORKSPACE)
+        is ParsedAgentAction.NavigateApp -> profile.has(AgentCapability.NAVIGATE_APP)
+        is ParsedAgentAction.OpenInternetUrl -> profile.has(AgentCapability.OPEN_INTERNET_BRIDGE)
+        is ParsedAgentAction.PersistState -> profile.has(AgentCapability.PERSIST_STATE)
+        is ParsedAgentAction.UpdateLiveUi -> profile.has(AgentCapability.UPDATE_LIVE_UI)
+        is ParsedAgentAction.RecordGeneTrial -> profile.has(AgentCapability.EVOLVE_GENES)
     }
 
     fun findMatchingEngram(query: String, engrams: List<EngramEntity>): EngramEntity? {

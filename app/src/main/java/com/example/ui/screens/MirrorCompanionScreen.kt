@@ -61,9 +61,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,6 +112,8 @@ fun MirrorCompanionScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var inputText by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val accents = LocalRoleAccents.current
@@ -393,6 +400,15 @@ fun MirrorCompanionScreen(
                 placeholder = { Text(stringResource(R.string.mirror_placeholder)) },
                 minLines = 1,
                 maxLines = 5,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = {
+                    if (inputText.isNotBlank()) {
+                        onSendMirrorPrompt(inputText)
+                        inputText = ""
+                    }
+                    keyboard?.hide()
+                    focusManager.clearFocus()
+                }),
                 shape = RoundedCornerShape(20.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -441,6 +457,8 @@ fun MirrorCompanionScreen(
                         if (inputText.isNotBlank()) {
                             onSendMirrorPrompt(inputText)
                             inputText = ""
+                            keyboard?.hide()
+                            focusManager.clearFocus()
                         }
                     },
                     shape = CircleShape,

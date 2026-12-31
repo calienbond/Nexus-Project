@@ -1,11 +1,11 @@
 package com.example.engine
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
-import android.media.MediaRecorder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +41,15 @@ data class AcousticModemState(
  * Lets two phones (e.g. two Galaxy A16 5Gs) exchange short UTF-8 messages, swarm pings, or sync keys
  * purely over modulated sound waves — no Wi-Fi, no Bluetooth pairing, no cloud, zero new dependencies.
  */
-class AcousticModemEngine {
+class AcousticModemEngine(
+    private val context: Context? = null
+) {
+
+    @Volatile
+    private var activeRecorder: AudioRecord? = null
+
+    fun hasMicPermission(): Boolean =
+        context == null || AudioInputProbe.hasMicPermission(context)
 
     companion object {
         const val SAMPLE_RATE = 44100
@@ -266,6 +274,13 @@ class AcousticModemEngine {
     @SuppressLint("MissingPermission")
     fun startListening(onPacketReceived: (String) -> Unit) {
         if (listeningActive) return
+        if (context != null && !AudioInputProbe.hasMicPermission(context)) {
+            _state.value = _state.value.copy(
+                isListening = false,
+                statusNote = "Grant RECORD_AUDIO permission to listen on the acoustic link."
+            )
+            return
+        }
         listeningActive = true
         val band = _state.value.band
         _state.value = _state.value.copy(
@@ -276,28 +291,38 @@ class AcousticModemEngine {
         listenThread = thread(start = true, isDaemon = true, name = "LocalForgeBfskRx") {
             var recorder: AudioRecord? = null
             try {
-                val minBuf = AudioRecord.getMinBufferSize(
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(BIT_SAMPLES * 4)
-
-                recorder = AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    minBuf * 2
+                val opened = AudioInputProbe.openFirstAvailable(
+                    context = context,
+                    attempts = listOf(
+                        AudioCaptureAttempt(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, false)
+                    ),
+                    preferRaw = false,
+                    minBufferFloorBytes = BIT_SAMPLES * 4
                 )
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                when (opened) {
+                    is AudioOpenResult.Failed -> {
+                        _state.value = _state.value.copy(
+                            isListening = false,
+                            statusNote = opened.reason
+                        )
+                        listeningActive = false
+                        return@thread
+                    }
+                    is AudioOpenResult.Ready -> recorder = opened.recorder
+                }
+                if (!listeningActive) {
+                    return@thread
+                }
+                activeRecorder = recorder
+                recorder.startRecording()
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     _state.value = _state.value.copy(
                         isListening = false,
-                        statusNote = "Mic failed to initialize"
+                        statusNote = "Mic busy or unavailable — could not start acoustic RX."
                     )
                     listeningActive = false
                     return@thread
                 }
-                recorder.startRecording()
 
                 val chunk = ShortArray(BIT_SAMPLES)
                 var preambleHits = 0
@@ -364,6 +389,7 @@ class AcousticModemEngine {
                 )
             } finally {
                 listeningActive = false
+                if (activeRecorder === recorder) activeRecorder = null
                 runCatching { recorder?.stop() }
                 runCatching { recorder?.release() }
                 _state.value = _state.value.copy(isListening = false)
@@ -373,6 +399,10 @@ class AcousticModemEngine {
 
     fun stopListening() {
         listeningActive = false
+        val rec = activeRecorder
+        activeRecorder = null
+        runCatching { rec?.stop() }
+        runCatching { rec?.release() }
         _state.value = _state.value.copy(
             isListening = false,
             statusNote = "RX standby"

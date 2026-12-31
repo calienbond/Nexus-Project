@@ -98,6 +98,9 @@ fun CommandDeckHost(
 ) {
     val neighborWifiState by viewModel.neighborWifiState.collectAsStateWithLifecycle()
     val meshRtcState by viewModel.meshRtcState.collectAsStateWithLifecycle()
+    val geneExchangeState by viewModel.geneExchangeState.collectAsStateWithLifecycle()
+    val uiManifest by viewModel.uiManifest.collectAsStateWithLifecycle()
+    val overseerTuneProfile by viewModel.overseerTuneProfile.collectAsStateWithLifecycle()
     val rtcLocalVideoTrack by viewModel.rtcLocalVideoTrack.collectAsStateWithLifecycle()
     val rtcRemoteVideoTrack by viewModel.rtcRemoteVideoTrack.collectAsStateWithLifecycle()
     val overseerState by viewModel.overseerState.collectAsStateWithLifecycle()
@@ -121,6 +124,9 @@ fun CommandDeckHost(
             viewModel = viewModel,
             neighborWifiState = neighborWifiState,
             acousticListening = acousticModem.isListening,
+            geneExchangeState = geneExchangeState,
+            uiManifest = uiManifest,
+            overseerTuneProfile = overseerTuneProfile,
             onSetShowCommandDeck = onSetShowCommandDeck,
             onNavigateRoute = onNavigateRoute
         )
@@ -354,6 +360,9 @@ private fun collectEcosystemUiBundle(
     viewModel: LocalForgeViewModel,
     neighborWifiState: com.example.engine.NeighborWifiState,
     acousticListening: Boolean,
+    geneExchangeState: com.example.engine.GeneExchangeState,
+    uiManifest: com.example.engine.UiManifest,
+    overseerTuneProfile: com.example.engine.OverseerTuneProfile,
     onSetShowCommandDeck: (Boolean) -> Unit,
     onNavigateRoute: (String) -> Unit
 ): EcosystemUiBundle {
@@ -412,6 +421,9 @@ private fun collectEcosystemUiBundle(
         portal47880Running = portal47880Running,
         calienMatrixState = calienMatrixState,
         gradienceState = gradienceState,
+        geneExchangeState = geneExchangeState,
+        uiManifest = uiManifest,
+        overseerTuneProfile = overseerTuneProfile,
         onSetShowCommandDeck = onSetShowCommandDeck,
         onNavigateRoute = onNavigateRoute
     )
@@ -447,6 +459,9 @@ private fun buildEcosystemUiBundle(
     portal47880Running: Boolean,
     calienMatrixState: com.example.engine.CalienMatrixState,
     gradienceState: com.example.engine.ConceptualGradienceState,
+    geneExchangeState: com.example.engine.GeneExchangeState,
+    uiManifest: com.example.engine.UiManifest,
+    overseerTuneProfile: com.example.engine.OverseerTuneProfile,
     onSetShowCommandDeck: (Boolean) -> Unit,
     onNavigateRoute: (String) -> Unit
 ): EcosystemUiBundle = EcosystemUiBundle(
@@ -617,5 +632,25 @@ private fun buildEcosystemUiBundle(
     gradienceState = gradienceState,
     onSetPersonalContextToAi = viewModel::setPersonalContextToAi,
     onSetMeshGradienceSharing = viewModel::setMeshGradienceSharing,
-    onShareGradienceNow = viewModel::shareConceptualGradienceNow
+    onShareGradienceNow = viewModel::shareConceptualGradienceNow,
+    geneExchangeState = geneExchangeState,
+    onToggleGeneShareOptIn = viewModel::toggleGeneShareOptIn,
+    onSendOptInGene = viewModel::sendOptInGeneFrame,
+    onStageGeneFrame = viewModel::stageGeneFrame,
+    onApproveStagedGene = viewModel::approveStagedGene,
+    onDismissStagedGene = viewModel::dismissStagedGene,
+    onRollbackGeneMerge = viewModel::rollbackLastGeneMerge,
+    onRecordGeneTrial = viewModel::recordGeneTrialOutcome,
+    uiManifest = uiManifest,
+    onUpdateLiveUi = viewModel::updateLiveUi,
+    onResetLiveUi = viewModel::resetLiveUi,
+    onOpenCommandTerminal = {
+        onSetShowCommandDeck(false)
+        viewModel.openCommandTerminal()
+    },
+    overseerTuneProfile = overseerTuneProfile,
+    overseerTuneProposal = viewModel.currentOverseerProposal(),
+    onSampleOverseerTune = viewModel::sampleOverseerTune,
+    onApplyOverseerTune = viewModel::applyOverseerTune,
+    onRevertOverseerTune = viewModel::revertOverseerTune
 )

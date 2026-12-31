@@ -25,12 +25,12 @@ object ModelCapabilityAtlas {
         else -> "Role=MAIN: give direct, clear, helpful answers grounded in app state."
     }
 
-    /** ~380–420 chars — safe inside n_ctx=512–1024 on tight mobile RAM. */
+    /** ~470 chars — safe inside n_ctx=512–1024 on tight mobile RAM (<520). */
     fun compactMap(role: String): String = buildString {
         appendLine(MARKER)
-        appendLine("App: Router,Forge,Engrams,Vault(Profiles/Feed/FBCHK1),Mirror,Deck(Hub/Ring/Comms/Globe/Resonance/Lab/Math/Voice).")
-        appendLine("Comms: LAN:47470,Dongle,Gibber,Pirate Radio,Overseer(Relay Svc,FBCP1,Wallpaper).")
-        appendLine("Math: @math; F=(A·C·N·H); e^(-Δt/τ); r=R/T→1; state+Δ.")
+        appendLine("App: Router,Forge,Engrams,Vault(FBCHK1),Mirror,Terminal(>_),Deck(Hub/Ring/Comms/Globe/Resonance/Lab/Math/Voice).")
+        appendLine("Net: :47470,Mesh,Pirate Radio,Overseer(Relay Svc,FBCP1,Wallpaper),CALIEN1|SYNC|,paid_pin=0.")
+        appendLine("Math: @math; F=(A·C·N·H); e^(-Δt/τ); r=R/T→1; state+Δ; Genes G[...].")
         appendLine("Reason: Goal→Facts→Steps/code→Grounded reply.")
         append(roleHint(role))
     }
@@ -38,13 +38,13 @@ object ModelCapabilityAtlas {
     /** Rich control & workflow map (<1050 chars) when RAM and n_ctx have healthy headroom. */
     fun fullMap(role: String): String = buildString {
         appendLine(MARKER)
-        appendLine("Nexus App (offline-first, zero paid APIs):")
-        appendLine("- Router: GGUF chat, @math, Pre/During/Post, Mirror(+Overseer link).")
-        appendLine("- Forge: files, diffs, rollback backups. Engrams: evolving memory.")
-        appendLine("- Vault: mmap GGUFs, DeviceAutoTuner, Profiles, HF Feed, FBSEED1/FBCHK1 chunks.")
-        appendLine("- Deck: Hub, RingMesh(RTC/tether), Comms(Nearby/Chat/Video/Overseer/Pirate Radio/Plan), Globe(F=(A·C·N·H),e^(-Δt/τ),HMAC,KV), Resonance(Swarm R/wallpaper), PhotoLab, Math, Voice.")
-        appendLine("- Overseer: Calien maths (r=R/T→1,dN/dt≥0,b>1,K/ω,2x-D,src≠copy,κ unmetered); opt-in Foreground Relay Service; FBCP1 checkpoints; wallpaper bridge.")
-        appendLine("Reason: Goal→Facts/math→Code/diff→Grounded reply. Respect privacy & Mic Hard Stop.")
+        appendLine("Nexus App (offline-first, free Wi-Fi/AI, paid_pin=0):")
+        appendLine("- Router: GGUF chat, @math, Pre/During/Post, Mirror, BB ∞, Ctx toggle.")
+        appendLine("- Forge/Terminal(>_): local files, static preview, rollback, ui_manifest.json live edit.")
+        appendLine("- Vault: raw mmap GGUFs, DeviceAutoTuner, Profiles, HF Feed, FBCHK1. Engrams+Genes: G[id|f|n].")
+        appendLine("- Deck: Hub(Horizon/CALIEN1|SYNC|/∅/Forks), RingMesh, Comms(Hotspot/Wi-Fi/WG/Ygg/Pirate Radio), Globe(offline-first,F=(A·C·N·H),e^(-Δt/τ)), Resonance(wallpaper), Lab, Math, Voice.")
+        appendLine("- Overseer: Foreground Relay Service, FBCP1 checkpoints, wallpaper bridge; toll=0, ext=0, exit=1, Var(ω)>0, src≠copy, no OS shell/DCL. Respect Air-Gap & Mic Hard Stop.")
+        appendLine("Reason: Goal→Facts/Genes→Compare forks→Grounded reply.")
         append(roleHint(role))
     }
 

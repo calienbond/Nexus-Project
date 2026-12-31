@@ -321,7 +321,7 @@ fun NexusUnifiedDeckCard(
                 )
             }
             Row(
-                modifier = Modifier.fillMaxWidth().imePadding(),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

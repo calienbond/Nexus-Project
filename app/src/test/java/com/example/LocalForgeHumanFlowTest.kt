@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -103,6 +104,30 @@ class LocalForgeHumanFlowTest {
         composeRule.onNodeWithTag("vault_import_button").assertIsDisplayed()
         composeRule.onNodeWithTag("vault_catalog_button").assertIsDisplayed()
         composeRule.onNodeWithTag("vault_custom_url_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("autotuner_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("autotuner_load_any_button").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun humanWalkthrough_commandTerminal_genes_paidAudit_andLiveUiManifest() {
+        composeRule.waitForIdle()
+
+        // Open the app-wide Command Terminal from TopAppBar like a human
+        composeRule.onNodeWithTag("open_command_terminal_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Run quick chips for genes and paid_pin=0 audit
+        composeRule.onNodeWithTag("terminal_quick_gene_list").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("terminal_quick_paid-audit").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("terminal_quick_ui_show").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Close cleanly back to the main screen
+        composeRule.onNodeWithTag("terminal_close_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("chat_prompt_input").assertIsDisplayed()
     }
 
     @Test

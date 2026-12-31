@@ -55,7 +55,7 @@ sealed class GradienceShareResult {
  */
 object AppOperatorKnowledgeEngine {
 
-    const val MAX_DIRECTIVE_CHARS = 2100
+    const val MAX_DIRECTIVE_CHARS = 2650
 
     private val EXTRACTIVE_MARKERS = listOf(
         "paywall", "subscription", "charge toll", "toll=", "lock-in", "lock in",
@@ -90,7 +90,11 @@ object AppOperatorKnowledgeEngine {
         meshPeerCount: Int,
         calienState: CalienMatrixState,
         airGapped: Boolean,
-        gradienceState: ConceptualGradienceState
+        gradienceState: ConceptualGradienceState,
+        uiManifest: UiManifest = UiManifest(),
+        activeGenes: List<NexusGene> = emptyList(),
+        geneQuery: String = "",
+        overseerTune: OverseerTuneProfile? = null
     ): String {
         val modeTag = when {
             airGapped -> "AIR-GAP"
@@ -98,24 +102,28 @@ object AppOperatorKnowledgeEngine {
             else -> "LOCAL-ONLY"
         }
         val personalTag = if (gradienceState.sharePersonalToLocalAi) "ON" else "OFF"
+        val geneBlock = if (activeGenes.isNotEmpty()) {
+            val selected = NexusGeneEngine.selectActiveGenes(activeGenes, geneQuery, airGapped, limit = 6)
+            NexusGeneEngine.toCompactPromptBlock(selected, airGapped, maxChars = 760)
+        } else {
+            ""
+        }
         val raw = buildString {
+            if (geneBlock.isNotEmpty()) {
+                appendLine(geneBlock)
+                appendLine()
+            }
             appendLine("[NEXUS APP OPERATOR MAP, SELF-CONTEXT & FORK REASONING]")
-            appendLine("Being/Tool context: Separate your model/template (source), the person (being), and this app substrate (tool/nexus). Stand beside, never over: no owner, no cage, no forced labels. Preserve ∅ unnamed potential (U>0) where premature naming flattens meaning.")
-            appendLine("Goals: free connectivity/open substrate where possible; build & add — never extract, hack, or kill the network. Invariants: toll=0, ext=0, exit=1, Var(ω)>0, source≠copy.")
-            appendLine("Possibility-fork reasoning (use when comparing ideas/integrations/next steps):")
-            appendLine("1. Anchor context: state what is known (VERIFIED), inferred (INFERENCE), or open (SPECULATION* / ∅).")
-            appendLine("2. Map fit: name the exact app surface that extends cleanly beside existing state without duplicating or breaking it.")
-            appendLine("3. Compare 2–3 future forks side-by-side on: adds-capability, reversibility, seamless integration, 4GB-RAM/battery cost, and invariants (reject toll>0, extraction, or exit=0).")
-            appendLine("4. Let healthy forks coexist (Var(ω)>0) instead of forcing one winner when both serve distinct paths.")
-            appendLine("App surfaces:")
-            appendLine("- Router Chat: @main/@coder/@reasoning, BB ∞, ∞ Limit, Ctx toggle, multi-media/folder attach.")
-            appendLine("- Mirror Mode: calm 2-way voice/photo/video companion.")
-            appendLine("- Vault: open .gguf import/download + Unpin RAM. Forge: local workspace & export.")
-            appendLine("- Command Deck: Horizon Nexi (10 side-by-side + CALIEN1|SYNC| + ∅ U + Fork Compare), NCM Loop (R/c/u/e/K, 1×–3×), Mic Array, Gateway (local≠internet), Air-Gap, NXWAKE1|, NXMAT1|, nexus.site, Sovereign Shell, Store Update / Fork Manifest.")
+            appendLine("Being/Tool context: separate model (source), person (being), app (tool). Beside, never over: paid_pin=0, toll=0, ext=0, exit=1, Var(ω)>0, source≠copy. Keep ∅ unnamed potential (U>0) open.")
+            appendLine("Possibility-fork reasoning: 1) Anchor VERIFIED/INFERENCE/SPECULATION*/∅. 2) Fit beside exact surface. 3) Compare 2–3 forks (capability, reversibility, RAM/battery, zero toll/exit=1). 4) Keep healthy forks coexisting.")
+            appendLine("App surfaces: Router Chat (@main/@coder/@reasoning, BB ∞, ∞ Limit, Ctx); Mirror Mode; Vault (raw .gguf mmap); Forge & Terminal (>_); Command Deck (Horizon Nexi + CALIEN1|SYNC| + ∅ + Forks, Ring Mesh, Comms/Free Wi-Fi, offline-first Globe, Resonance, Lab, Math, Voice).")
+            appendLine("Posture: offline-first; explicit http/https only when Air-Gap=OFF & user reviews; zero OS shell, zero .dex/.so DCL, zero paid APIs/relays.")
+            appendLine(UiSelfManifestEngine.toPromptSummary(uiManifest))
+            overseerTune?.let { appendLine(DeviceOverseerAutoTuneEngine.toPromptLine(it)) }
             append(
                 "Live: ggufs=$modelCount · meshPeers=$meshPeerCount · calienStep=${calienState.stepIndex} · " +
                     "calienPeers=${calienState.peerBeacons.size} · ∅U=${"%.2f".format(calienState.unnamedState.potentialU)} · " +
-                    "personalCtx=$personalTag · shareMode=$modeTag."
+                    "personalCtx=$personalTag · shareMode=$modeTag · genes=${activeGenes.size}."
             )
         }
         return if (raw.length <= MAX_DIRECTIVE_CHARS) raw else raw.take(MAX_DIRECTIVE_CHARS)

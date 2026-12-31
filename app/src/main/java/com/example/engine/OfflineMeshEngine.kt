@@ -450,7 +450,8 @@ class OfflineMeshEngine(
         onRawHeard: (peerId: String, text: String, senderIp: String) -> Unit = { _, _, _ -> },
         onDonglePeerHandshake: (peerId: String, label: String, senderIp: String) -> Unit = { _, _, _ -> },
         onGibberLinkFrame: (frame: GibberLinkProtocol.Frame, senderIp: String) -> Unit = { _, _ -> },
-        onCalienFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> }
+        onCalienFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> },
+        onGeneFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> }
     ) {
         if (rxRunning) return
         rxRunning = true
@@ -525,6 +526,10 @@ class OfflineMeshEngine(
                     }
                     if (raw.startsWith(CalienBeaconMatrixEngine.BEACON_PREFIX)) {
                         onCalienFrame(raw, senderIp)
+                        continue
+                    }
+                    if (raw.startsWith(NexusGeneEngine.SIGNED_PREFIX)) {
+                        onGeneFrame(raw, senderIp)
                         continue
                     }
                     val pkt = decodePacketJson(raw, MeshTransport.LAN_UDP.label, sharedPassphrase) ?: continue
@@ -773,6 +778,38 @@ class OfflineMeshEngine(
                     recentPulses = (listOf(txPulse) + cur.recentPulses).take(16),
                     packetsSent = cur.packetsSent + 1,
                     lastPacketNote = "TX ${txPulse.label} :$udpPort"
+                )
+            }
+            onComplete(ok)
+        }
+    }
+
+    /**
+     * Broadcasts an opt-in, CRC32-hashed, TTL-bounded `NXGENE1|S|` frame over UDP :47470.
+     * Callers MUST verify `gene.shareOptIn == true` and Air-Gap OFF before invoking.
+     */
+    fun sendGeneFrame(rawFrame: String, onComplete: (Boolean) -> Unit = {}) {
+        if (!rawFrame.startsWith(NexusGeneEngine.SIGNED_PREFIX)) {
+            onComplete(false)
+            return
+        }
+        thread(start = true, isDaemon = true, name = "NexusGeneTx") {
+            val ok = trySendRawBlocking(rawFrame)
+            if (ok) {
+                val cur = _state.value
+                val txPulse = MeshPacketPulse(
+                    id = "gen_${System.currentTimeMillis()}",
+                    fromPeerId = currentAnonNodeId(),
+                    toPeerId = "*",
+                    transport = MeshTransport.LAN_UDP.label,
+                    direction = "TX",
+                    label = "NXGENE1|S| opt-in",
+                    timestampMs = System.currentTimeMillis()
+                )
+                _state.value = cur.copy(
+                    recentPulses = (listOf(txPulse) + cur.recentPulses).take(16),
+                    packetsSent = cur.packetsSent + 1,
+                    lastPacketNote = "TX opt-in NXGENE1|S| :$udpPort"
                 )
             }
             onComplete(ok)

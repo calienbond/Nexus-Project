@@ -409,6 +409,36 @@ fun NexusSynthesisDeckCard(
             onShareGradienceNow = bundle.onShareGradienceNow,
             onNotify = onNotify
         )
+
+        // 12. Compact Gene Exchange (opt_in_send ∧ staged_receive ∧ approve_merge ∧ Var(ω)>0)
+        GeneExchangeCard(
+            state = bundle.geneExchangeState,
+            isAirGapped = isGapped,
+            onToggleShareOptIn = bundle.onToggleGeneShareOptIn,
+            onSendOptInGene = bundle.onSendOptInGene,
+            onStageFrame = bundle.onStageGeneFrame,
+            onApproveStaged = bundle.onApproveStagedGene,
+            onDismissStaged = bundle.onDismissStagedGene,
+            onRollbackMerge = bundle.onRollbackGeneMerge,
+            onRecordTrial = bundle.onRecordGeneTrial
+        )
+
+        // 13. Live UI Tuner (`ui_manifest.json`) + instant Terminal (`>_`) launcher
+        LiveUiTunerCard(
+            manifest = bundle.uiManifest,
+            onUpdateUi = bundle.onUpdateLiveUi,
+            onResetUi = bundle.onResetLiveUi,
+            onOpenTerminal = bundle.onOpenCommandTerminal
+        )
+
+        // 14. Learning Device Auto-Tune Overseer Assistant (observe, suggest, opt-in apply & revert)
+        OverseerAutoTuneCard(
+            profile = bundle.overseerTuneProfile,
+            proposal = bundle.overseerTuneProposal,
+            onObserveNow = bundle.onSampleOverseerTune,
+            onApplyTune = bundle.onApplyOverseerTune,
+            onRevertTune = bundle.onRevertOverseerTune
+        )
     }
 
     // Safe in-app WebView dialog with URL bar, Back/Reload, System Browser handoff & Air-Gap hard block

@@ -76,6 +76,20 @@ class GgufEngineManager(
         rawUncappedStreaming = enabled
     }
 
+    @Volatile
+    private var currentThermalLevel: ThermalLevel = ThermalLevel.NORMAL
+
+    fun setThermalLevel(level: ThermalLevel) {
+        currentThermalLevel = level
+    }
+
+    @Volatile
+    private var currentOverseerTune: OverseerTuneProfile? = null
+
+    fun setOverseerTuneProfile(profile: OverseerTuneProfile?) {
+        currentOverseerTune = profile
+    }
+
     private val _status = MutableStateFlow<EngineStatus>(EngineStatus.Idle)
     override val status: StateFlow<EngineStatus> = _status.asStateFlow()
 
@@ -84,6 +98,12 @@ class GgufEngineManager(
 
     private val _lastAutoTuneProfile = MutableStateFlow<DeviceAutoTuneProfile?>(null)
     val lastAutoTuneProfile: StateFlow<DeviceAutoTuneProfile?> = _lastAutoTuneProfile.asStateFlow()
+
+    private val _lastUniversalPlan = MutableStateFlow<UniversalAutoTunePlan?>(null)
+    val lastUniversalPlan: StateFlow<UniversalAutoTunePlan?> = _lastUniversalPlan.asStateFlow()
+
+    private val _lastLoadedRungLabel = MutableStateFlow<String?>(null)
+    val lastLoadedRungLabel: StateFlow<String?> = _lastLoadedRungLabel.asStateFlow()
 
     override fun refreshRamTelemetry() {
         _ramTelemetry.value = readRamTelemetry()
@@ -130,29 +150,62 @@ class GgufEngineManager(
                     requestedContextTokens = model.contextLength,
                     requestedMaxTokens = model.maxTokens,
                     requestedThreads = model.threads,
+                    thermalLevel = currentThermalLevel,
                     memoryPolicy = memoryPolicy,
                     allowExtendedResponses = allowExtendedResponses
                 )
                 _lastAutoTuneProfile.value = autoTune
-                val startNs = System.nanoTime()
-                runCatching {
-                    LlamaBridge.updateGenerateParams(
-                        temperature = model.temperature,
-                        maxTokens = autoTune.recommendedMaxTokens,
-                        topP = model.topP,
-                        topK = 40,
-                        repeatPenalty = model.repeatPenalty,
-                        contextLength = autoTune.recommendedContextTokens,
-                        numThreads = autoTune.recommendedThreads,
-                        useMmap = memoryPolicy.useMmap,
-                        flashAttention = false,
-                        batchSize = autoTune.recommendedBatchSize
-                    )
+
+                val universalPlan = UniversalGgufAutoTuner.planForFile(
+                    file = file,
+                    ram = ramNow,
+                    thermalLevel = currentThermalLevel,
+                    overseerTune = currentOverseerTune,
+                    requestedContextTokens = model.contextLength,
+                    requestedMaxTokens = model.maxTokens,
+                    requestedThreads = model.threads,
+                    roleHint = model.role,
+                    allowExtendedResponses = allowExtendedResponses,
+                    rawUncappedStreaming = rawUncappedStreaming,
+                    deepInspect = false
+                )
+                _lastUniversalPlan.value = universalPlan
+
+                if (universalPlan.isMmproj) {
+                    val err = "${model.fileName} is an mmproj vision projector, not a standalone text LLM. Load it in the MMPROJ slot."
+                    _status.value = EngineStatus.Error(err)
+                    return@withContext Result.failure(IllegalStateException(err))
                 }
 
-                val initialized = LlamaBridge.initGenerateModel(file.absolutePath)
+                val startNs = System.nanoTime()
+                var initialized = false
+                var succeededRung: GgufFallbackRung? = null
+                for (rung in universalPlan.fallbackLadder) {
+                    runCatching {
+                        LlamaBridge.updateGenerateParams(
+                            temperature = model.temperature,
+                            maxTokens = rung.maxTokens,
+                            topP = model.topP,
+                            topK = 40,
+                            repeatPenalty = model.repeatPenalty,
+                            contextLength = rung.contextTokens,
+                            numThreads = rung.threads,
+                            useMmap = rung.useMmap,
+                            flashAttention = rung.flashAttention,
+                            batchSize = rung.batchSize
+                        )
+                    }
+                    val ok = runCatching { LlamaBridge.initGenerateModel(file.absolutePath) }.getOrDefault(false)
+                    if (ok) {
+                        initialized = true
+                        succeededRung = rung
+                        break
+                    } else {
+                        runCatching { LlamaBridge.shutdown() }
+                    }
+                }
                 if (!initialized) {
-                    val err = "llama.cpp failed to initialize ${model.displayName}. Check available RAM or GGUF format."
+                    val err = "llama.cpp failed across all ${universalPlan.fallbackLadder.size} auto-tune fallback rungs for ${model.displayName}. Free RAM or use a smaller quant (Q3_K_S / IQ4_XS)."
                     _status.value = EngineStatus.Error(err)
                     return@withContext Result.failure(IllegalStateException(err))
                 }
@@ -160,6 +213,7 @@ class GgufEngineManager(
                 val loadMs = (System.nanoTime() - startNs) / 1_000_000L
                 loadedModelId = model.id
                 loadedModelPath = model.filePath
+                _lastLoadedRungLabel.value = succeededRung?.label
                 refreshRamTelemetry()
                 _status.value = EngineStatus.Ready(model.id, model.displayName, model.role, loadMs)
                 Result.success(loadMs)
@@ -201,28 +255,43 @@ class GgufEngineManager(
             requestedContextTokens = model.contextLength,
             requestedMaxTokens = maxTokensOverride ?: model.maxTokens,
             requestedThreads = model.threads,
+            thermalLevel = currentThermalLevel,
             memoryPolicy = memoryPolicy,
             allowExtendedResponses = allowExtendedResponses
         )
         _lastAutoTuneProfile.value = autoTune
 
+        val universalPlan = UniversalGgufAutoTuner.planForFile(
+            file = File(model.filePath),
+            ram = ramNow,
+            thermalLevel = currentThermalLevel,
+            overseerTune = currentOverseerTune,
+            requestedContextTokens = model.contextLength,
+            requestedMaxTokens = maxTokensOverride ?: model.maxTokens,
+            requestedThreads = model.threads,
+            roleHint = model.role,
+            allowExtendedResponses = allowExtendedResponses,
+            rawUncappedStreaming = rawUncappedStreaming,
+            deepInspect = false
+        )
+        _lastUniversalPlan.value = universalPlan
+
         val baseSystem = systemPromptOverride?.takeIf { it.isNotBlank() } ?: model.systemPrompt
         val atlasSystem = ModelCapabilityAtlas.ensureAttached(
             systemPrompt = baseSystem,
             role = model.role,
-            compact = autoTune.compactPromptMode
+            compact = universalPlan.compactPromptMode
         )
-        val effectiveSystem = if (autoTune.compactPromptMode && atlasSystem.length > 980) {
+        val effectiveSystem = if (universalPlan.compactPromptMode && atlasSystem.length > 980) {
             atlasSystem.take(980)
         } else {
             atlasSystem
         }
-        val formattedPrompt = formatPromptForArchitecture(
-            architecture = model.architecture,
-            modelName = model.displayName,
+        val formattedPrompt = UniversalGgufAutoTuner.formatPrompt(
+            template = universalPlan.promptTemplate,
             systemPrompt = effectiveSystem,
             turns = turns,
-            maxHistoryTurns = autoTune.recommendedMaxHistoryTurns
+            maxHistoryTurns = universalPlan.recommendedMaxHistoryTurns
         )
 
         val startTimeMs = System.currentTimeMillis()
@@ -234,15 +303,15 @@ class GgufEngineManager(
             runCatching {
                 LlamaBridge.updateGenerateParams(
                     temperature = temperatureOverride ?: model.temperature,
-                    maxTokens = autoTune.recommendedMaxTokens,
+                    maxTokens = universalPlan.recommendedMaxTokens,
                     topP = topPOverride ?: model.topP,
                     topK = 40,
                     repeatPenalty = model.repeatPenalty,
-                    contextLength = autoTune.recommendedContextTokens,
-                    numThreads = autoTune.recommendedThreads,
-                    useMmap = memoryPolicy.useMmap,
+                    contextLength = universalPlan.recommendedContextTokens,
+                    numThreads = universalPlan.recommendedThreads,
+                    useMmap = universalPlan.useMmap,
                     flashAttention = false,
-                    batchSize = autoTune.recommendedBatchSize
+                    batchSize = universalPlan.recommendedBatchSize
                 )
             }
 
@@ -334,62 +403,6 @@ class GgufEngineManager(
             loadedModelPath = null
             _status.value = EngineStatus.Idle
             refreshRamTelemetry()
-        }
-    }
-
-    private fun formatPromptForArchitecture(
-        architecture: String,
-        modelName: String,
-        systemPrompt: String,
-        turns: List<PromptTurn>,
-        maxHistoryTurns: Int = 8
-    ): String {
-        val lowerArch = architecture.lowercase()
-        val lowerName = modelName.lowercase()
-        val trimmedTurns = turns.takeLast(maxHistoryTurns.coerceIn(1, 8))
-
-        return when {
-            lowerArch.contains("gemma") || lowerName.contains("gemma") -> buildString {
-                trimmedTurns.forEachIndexed { idx, turn ->
-                    if (turn.isUser) {
-                        append("<start_of_turn>user\n")
-                        if (idx == 0 && systemPrompt.isNotBlank()) {
-                            append(systemPrompt).append("\n\n")
-                        }
-                        append(turn.text).append("<end_of_turn>\n")
-                    } else {
-                        append("<start_of_turn>model\n").append(turn.text).append("<end_of_turn>\n")
-                    }
-                }
-                append("<start_of_turn>model\n")
-            }
-
-            lowerName.contains("llama-3") || lowerName.contains("llama3") -> buildString {
-                append("<|begin_of_text|>")
-                if (systemPrompt.isNotBlank()) {
-                    append("<|start_header_id|>system<|end_header_id|>\n\n")
-                    append(systemPrompt).append("<|eot_id|>")
-                }
-                trimmedTurns.forEach { turn ->
-                    val role = if (turn.isUser) "user" else "assistant"
-                    append("<|start_header_id|>").append(role).append("<|end_header_id|>\n\n")
-                    append(turn.text).append("<|eot_id|>")
-                }
-                append("<|start_header_id|>assistant<|end_header_id|>\n\n")
-            }
-
-            else -> buildString {
-                // ChatML works across Qwen2.5, Qwen2.5-Coder, DeepSeek-R1-Distill-Qwen, SmolLM2, Phi, Mistral-ChatML
-                if (systemPrompt.isNotBlank()) {
-                    append("<|im_start|>system\n").append(systemPrompt).append("<|im_end|>\n")
-                }
-                trimmedTurns.forEach { turn ->
-                    val role = if (turn.isUser) "user" else "assistant"
-                    append("<|im_start|>").append(role).append("\n")
-                    append(turn.text).append("<|im_end|>\n")
-                }
-                append("<|im_start|>assistant\n")
-            }
         }
     }
 }

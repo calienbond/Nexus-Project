@@ -62,7 +62,8 @@ object MeshAutoCipherEngine {
         "GL1|ACK|",
         "GL1|BYE|",
         "GLC|",
-        "CALIEN1|"
+        "CALIEN1|",
+        "NXGENE1|"
     )
 
     /**

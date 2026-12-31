@@ -483,10 +483,13 @@ class NexusNeighborWifiEngine(
                         val cfg = reservation?.softApConfiguration
                         @Suppress("DEPRECATION")
                         val legacyCfg = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) reservation?.wifiConfiguration else null
-                        val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                            cfg?.ssid.orEmpty()
-                        } else {
-                            legacyCfg?.SSID.orEmpty().trim('"')
+                        val ssid = when {
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                                cfg?.wifiSsid?.toString().orEmpty().trim('"')
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
+                                @Suppress("DEPRECATION") cfg?.ssid.orEmpty()
+                            else ->
+                                legacyCfg?.SSID.orEmpty().trim('"')
                         }
                         val pass = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             cfg?.passphrase.orEmpty()

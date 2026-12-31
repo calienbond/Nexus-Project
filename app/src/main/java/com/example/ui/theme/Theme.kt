@@ -112,13 +112,57 @@ private val ForgeLightColorScheme = lightColorScheme(
 @Composable
 fun LocalForgeTheme(
     darkTheme: Boolean = true,
+    uiManifest: com.example.engine.UiManifest = com.example.engine.UiManifest(),
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) ForgeDarkColorScheme else ForgeLightColorScheme
+    val accentPrimary = when (uiManifest.accentPreset.lowercase()) {
+        "emerald" -> if (darkTheme) RoleCustomEmerald else RoleCustomEmeraldDark
+        "amber" -> if (darkTheme) RoleMainAmber else RoleMainAmberDark
+        "violet" -> if (darkTheme) RoleReasoningViolet else RoleReasoningVioletDark
+        "cyan" -> if (darkTheme) RoleCoderCyan else RoleCoderCyanDark
+        "rose" -> if (darkTheme) Color(0xFFFF6E8A) else Color(0xFFC62847)
+        else -> if (darkTheme) RoleCoderCyan else RoleCoderCyanDark
+    }
+    val baseScheme = if (darkTheme) ForgeDarkColorScheme else ForgeLightColorScheme
+    val colorScheme = if (uiManifest.accentPreset == "default") {
+        baseScheme
+    } else {
+        baseScheme.copy(
+            primary = accentPrimary,
+            primaryContainer = accentPrimary.copy(alpha = if (darkTheme) 0.24f else 0.16f)
+        )
+    }
+    val baseRadius = uiManifest.cornerRadiusDp.coerceIn(8, 28)
+    val dynamicShapes = Shapes(
+        extraSmall = RoundedCornerShape((baseRadius - 6).coerceAtLeast(4).dp),
+        small = RoundedCornerShape((baseRadius - 4).coerceAtLeast(6).dp),
+        medium = RoundedCornerShape(baseRadius.dp),
+        large = RoundedCornerShape((baseRadius + 2).coerceAtMost(30).dp),
+        extraLarge = RoundedCornerShape((baseRadius + 8).coerceAtMost(36).dp)
+    )
+    val scale = uiManifest.fontScale.coerceIn(0.85f, 1.25f)
+    val dynamicTypography = if (scale == 1.0f) {
+        Typography
+    } else {
+        Typography.copy(
+            displaySmall = Typography.displaySmall.copy(fontSize = Typography.displaySmall.fontSize * scale, lineHeight = Typography.displaySmall.lineHeight * scale),
+            headlineMedium = Typography.headlineMedium.copy(fontSize = Typography.headlineMedium.fontSize * scale, lineHeight = Typography.headlineMedium.lineHeight * scale),
+            headlineSmall = Typography.headlineSmall.copy(fontSize = Typography.headlineSmall.fontSize * scale, lineHeight = Typography.headlineSmall.lineHeight * scale),
+            titleLarge = Typography.titleLarge.copy(fontSize = Typography.titleLarge.fontSize * scale, lineHeight = Typography.titleLarge.lineHeight * scale),
+            titleMedium = Typography.titleMedium.copy(fontSize = Typography.titleMedium.fontSize * scale, lineHeight = Typography.titleMedium.lineHeight * scale),
+            titleSmall = Typography.titleSmall.copy(fontSize = Typography.titleSmall.fontSize * scale, lineHeight = Typography.titleSmall.lineHeight * scale),
+            bodyLarge = Typography.bodyLarge.copy(fontSize = Typography.bodyLarge.fontSize * scale, lineHeight = Typography.bodyLarge.lineHeight * scale),
+            bodyMedium = Typography.bodyMedium.copy(fontSize = Typography.bodyMedium.fontSize * scale, lineHeight = Typography.bodyMedium.lineHeight * scale),
+            bodySmall = Typography.bodySmall.copy(fontSize = Typography.bodySmall.fontSize * scale, lineHeight = Typography.bodySmall.lineHeight * scale),
+            labelLarge = Typography.labelLarge.copy(fontSize = Typography.labelLarge.fontSize * scale, lineHeight = Typography.labelLarge.lineHeight * scale),
+            labelMedium = Typography.labelMedium.copy(fontSize = Typography.labelMedium.fontSize * scale, lineHeight = Typography.labelMedium.lineHeight * scale),
+            labelSmall = Typography.labelSmall.copy(fontSize = Typography.labelSmall.fontSize * scale, lineHeight = Typography.labelSmall.lineHeight * scale)
+        )
+    }
     val roleAccents = if (darkTheme) {
         RoleAccentPalette(
             main = RoleMainAmber,
-            coder = RoleCoderCyan,
+            coder = if (uiManifest.accentPreset == "default") RoleCoderCyan else accentPrimary,
             reasoning = RoleReasoningViolet,
             custom = RoleCustomEmerald,
             codeBackground = Color(0xFF070A0F),
@@ -127,7 +171,7 @@ fun LocalForgeTheme(
     } else {
         RoleAccentPalette(
             main = RoleMainAmberDark,
-            coder = RoleCoderCyanDark,
+            coder = if (uiManifest.accentPreset == "default") RoleCoderCyanDark else accentPrimary,
             reasoning = RoleReasoningVioletDark,
             custom = RoleCustomEmeraldDark,
             codeBackground = Color(0xFF101623),
@@ -138,8 +182,8 @@ fun LocalForgeTheme(
     CompositionLocalProvider(LocalRoleAccents provides roleAccents) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = Typography,
-            shapes = NexusShapes,
+            typography = dynamicTypography,
+            shapes = dynamicShapes,
             content = content
         )
     }

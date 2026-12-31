@@ -137,7 +137,7 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     val harmonicAudioEngine = HarmonicAudioEngine()
     val voiceChannelEngine = VoiceChannelEngine(application)
     val fieldSensorBridge = FieldSensorBridge(application)
-    val acousticModemEngine = AcousticModemEngine()
+    val acousticModemEngine = AcousticModemEngine(application)
     val offlineMeshEngine = OfflineMeshEngine()
     val hardwareMeshTelemetry = com.example.engine.HardwareMeshTelemetry(application)
     val neighborWifiEngine = com.example.engine.NexusNeighborWifiEngine(
@@ -481,6 +481,21 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     private val _snackbars = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbars: SharedFlow<String> = _snackbars.asSharedFlow()
 
+    private val _agentNavigationEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val agentNavigationEvents: SharedFlow<String> = _agentNavigationEvents.asSharedFlow()
+
+    private val terminalAndUiDelegate = TerminalAndUiDelegate()
+    val uiManifest: StateFlow<com.example.engine.UiManifest> = terminalAndUiDelegate.uiManifest
+    val geneExchangeState: StateFlow<com.example.engine.GeneExchangeState> = terminalAndUiDelegate.geneExchange
+    val genes: StateFlow<List<com.example.engine.NexusGene>> = terminalAndUiDelegate.genes
+    val overseerTuneProfile: StateFlow<com.example.engine.OverseerTuneProfile> = terminalAndUiDelegate.overseerTune
+    val terminalHistory: StateFlow<List<String>> = terminalAndUiDelegate.terminalHistory
+    val lastUniversalPlan: StateFlow<com.example.engine.UniversalAutoTunePlan?> = engineManager.lastUniversalPlan
+    val lastLoadedRungLabel: StateFlow<String?> = engineManager.lastLoadedRungLabel
+
+    private val _fileMeshState = MutableStateFlow(com.example.engine.UniversalFileMeshState())
+    val fileMeshState: StateFlow<com.example.engine.UniversalFileMeshState> = _fileMeshState.asStateFlow()
+
     private var activeGenerationJob: Job? = null
 
     init {
@@ -516,6 +531,11 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             _stationaryAiNodes.value = com.example.engine.AiStationaryNodeRegistry.load(ctx)
             _freeBeingState.value = com.example.engine.FreeBeingOverseerEngine.load(ctx)
             _pirateRadioState.value = com.example.engine.PirateRadioEngine.load(ctx)
+            val loadedUi = terminalAndUiDelegate.loadPersisted(ctx)
+            _darkTheme.value = loadedUi.themeMode != "light"
+            _fileMeshState.value = com.example.engine.UniversalFileMeshEngine.load(ctx)
+            engineManager.setOverseerTuneProfile(terminalAndUiDelegate.overseerTune.value)
+            engineManager.setThermalLevel(_thermalProfile.value.level)
             deviceIdentity = com.example.engine.MeshIdentityEngine.loadOrCreate(deviceIdentityFile())
             val loadedPipeline = com.example.engine.OptInPipelineEngine.loadFromFile(optInPipelineFile())
             _optInPipelineState.value = loadedPipeline
@@ -848,6 +868,15 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                     viewModelScope.launch {
                         ingestCalienSyncFrame(rawFrame, allowRelay = true, silent = true)
                     }
+                },
+                onGeneFrame = { rawFrame, senderIp ->
+                    viewModelScope.launch {
+                        val selfId = offlineMeshEngine.currentAnonNodeId()
+                        val msg = terminalAndUiDelegate.stageIncomingGeneFrame(getApplication(), rawFrame, selfId)
+                        if (msg.startsWith("Staged dormant")) {
+                            _snackbars.tryEmit("$msg ($senderIp)")
+                        }
+                    }
                 }
             )
             logLiveEvent("LAN/Hotspot UDP mesh listening on :${meshState.value.udpPort}")
@@ -1137,8 +1166,12 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
         if (!acousticModem.value.isListening) {
-            gibberStartedAcousticRx = true
-            toggleAcousticListening()
+            if (!acousticModemEngine.hasMicPermission()) {
+                _snackbars.tryEmit("Grant RECORD_AUDIO permission to listen on acoustic GibberLink.")
+            } else {
+                gibberStartedAcousticRx = true
+                toggleAcousticListening()
+            }
         }
         logLiveEvent("GibberLink mode enabled (${next.phase.label})")
         _snackbars.tryEmit("GibberLink listening for peer AI (human Stop button always active).")
@@ -1417,6 +1450,11 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         val cur = _optInPipelineState.value
         if (!cur.inputs.micArrayEnabled) {
             updateOptInPipelineInputs(cur.inputs.copy(micArrayEnabled = true))
+        }
+        // Release acoustic modem RX so both engines never compete for the same AudioFlinger record track.
+        if (acousticModem.value.isListening) {
+            acousticModemEngine.stopListening()
+            gibberStartedAcousticRx = false
         }
         micArrayBeamformerEngine.start()
         logLiveEvent("Mic array beamformer started")
@@ -4778,6 +4816,104 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                         applied = true
                     )
                 }
+                is com.example.engine.ParsedAgentAction.WriteCodeFile -> {
+                    val targetProjectId = _selectedProjectId.value ?: projects.value.firstOrNull()?.id
+                    val safePath = com.example.engine.AgentActionBridge.sanitizeWorkspacePath(act.relativePath)
+                    if (targetProjectId != null && safePath != null) {
+                        workspaceManager.writeFile(targetProjectId, safePath, act.code)
+                        repository.touchProject(targetProjectId)
+                        _workspaceFiles.value = workspaceManager.listFiles(targetProjectId)
+                        if (_selectedProjectId.value == targetProjectId) {
+                            refreshWebPreview()
+                        }
+                        records += com.example.engine.AgentActionRecord(
+                            roleKey = roleKey, modelName = modelName,
+                            actionLabel = "Write Code",
+                            detail = safePath,
+                            applied = true
+                        )
+                        _snackbars.tryEmit("$roleKey wrote $safePath in Forge workspace.")
+                    } else {
+                        records += com.example.engine.AgentActionRecord(
+                            roleKey = roleKey, modelName = modelName,
+                            actionLabel = "Write Code",
+                            detail = if (targetProjectId == null) "Skipped — no Forge project open" else "Blocked unsafe path",
+                            applied = false
+                        )
+                    }
+                }
+                is com.example.engine.ParsedAgentAction.NavigateApp -> {
+                    _agentNavigationEvents.tryEmit(act.target)
+                    records += com.example.engine.AgentActionRecord(
+                        roleKey = roleKey, modelName = modelName,
+                        actionLabel = "Navigate",
+                        detail = act.target,
+                        applied = true
+                    )
+                }
+                is com.example.engine.ParsedAgentAction.OpenInternetUrl -> {
+                    val airGapOn = _airGapState.value.airGap.airGapped
+                    if (airGapOn) {
+                        records += com.example.engine.AgentActionRecord(
+                            roleKey = roleKey, modelName = modelName,
+                            actionLabel = "Open URL",
+                            detail = "Blocked — Air-Gap ON (${act.url.take(48)})",
+                            applied = false
+                        )
+                        _snackbars.tryEmit("Blocked external link (${act.url.take(40)}) — Air-Gap is ON.")
+                    } else {
+                        recordBlackboard("web_request", "${act.url}${if (act.purpose.isNotBlank()) " — ${act.purpose}" else ""}", "Q4", 0.72f)
+                        records += com.example.engine.AgentActionRecord(
+                            roleKey = roleKey, modelName = modelName,
+                            actionLabel = "Open URL",
+                            detail = "${act.url.take(64)}${if (act.purpose.isNotBlank()) " · ${act.purpose.take(32)}" else ""}",
+                            applied = true
+                        )
+                        _snackbars.tryEmit("$roleKey proposed link (review before opening): ${act.url.take(64)}")
+                    }
+                }
+                is com.example.engine.ParsedAgentAction.PersistState -> {
+                    recordBlackboard("persist", "${act.title}: ${act.note}", "Q4", 0.85f)
+                    val stepped = com.example.engine.CalienBeaconMatrixEngine.stepHorizon(_calienMatrix.value)
+                    _calienMatrix.value = stepped
+                    com.example.engine.NexusPersistentStateStore.saveCalienMatrix(getApplication(), stepped)
+                    records += com.example.engine.AgentActionRecord(
+                        roleKey = roleKey, modelName = modelName,
+                        actionLabel = "Persist State",
+                        detail = "${act.title} (∅U=${"%.2f".format(stepped.unnamedState.potentialU)})",
+                        applied = true
+                    )
+                }
+                is com.example.engine.ParsedAgentAction.UpdateLiveUi -> {
+                    val (updated, notes) = terminalAndUiDelegate.applyUiPatchMap(
+                        context = getApplication(),
+                        patches = act.patches,
+                        actor = roleKey
+                    )
+                    _darkTheme.value = updated.themeMode != "light"
+                    val summary = notes.joinToString(", ")
+                    records += com.example.engine.AgentActionRecord(
+                        roleKey = roleKey, modelName = modelName,
+                        actionLabel = "Update UI",
+                        detail = summary.take(80),
+                        applied = true
+                    )
+                    _snackbars.tryEmit("$roleKey updated live UI: ${summary.take(64)}")
+                }
+                is com.example.engine.ParsedAgentAction.RecordGeneTrial -> {
+                    val msg = terminalAndUiDelegate.recordGeneTrial(
+                        context = getApplication(),
+                        geneId = act.geneId,
+                        outcome = act.outcome,
+                        note = act.note
+                    )
+                    records += com.example.engine.AgentActionRecord(
+                        roleKey = roleKey, modelName = modelName,
+                        actionLabel = "Gene Trial",
+                        detail = msg.take(80),
+                        applied = !msg.contains("not found")
+                    )
+                }
             }
         }
         if (records.isNotEmpty()) {
@@ -4847,6 +4983,14 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             acousticModemEngine.stopListening()
             logLiveEvent("Air-Link RX standby")
         } else {
+            if (!acousticModemEngine.hasMicPermission()) {
+                _snackbars.tryEmit("Grant RECORD_AUDIO permission to enable acoustic listening.")
+                return
+            }
+            // Release beamformer so both engines never compete for the same AudioFlinger record track.
+            if (micArrayBeamformerEngine.state.value.isRunning) {
+                micArrayBeamformerEngine.hardStop()
+            }
             acousticModemEngine.startListening { decoded ->
                 viewModelScope.launch {
                     val glFrame = com.example.engine.GibberLinkProtocol.decodeAnyFrame(
@@ -5206,7 +5350,233 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleTheme() {
-        _darkTheme.value = !_darkTheme.value
+        val nextDark = !_darkTheme.value
+        _darkTheme.value = nextDark
+        terminalAndUiDelegate.syncThemeMode(getApplication(), nextDark, actor = "user_toggle")
+    }
+
+    fun runTerminalCommand(rawLine: String) {
+        val clean = rawLine.trim()
+        if (clean.isEmpty()) return
+        val app = getApplication<Application>()
+        val bridge = object : com.example.engine.TerminalHostBridge {
+            override fun appFilesDir(): java.io.File = app.filesDir
+            override fun activeForgeDir(): java.io.File? =
+                _selectedProjectId.value?.let { workspaceManager.projectDir(it) }
+            override fun grantedPhoneFolderSummary(): String {
+                val f = _grantedFolder.value
+                return if (f.treeUri.isBlank()) "none selected (use SAF folder picker)" else "${f.folderLabel} (${f.files.size} files indexed)"
+            }
+            override fun statusSummary(): String =
+                "v${com.example.BuildConfig.VERSION_NAME} (code ${com.example.BuildConfig.VERSION_CODE}) · " +
+                    "ggufs=${models.value.size} · engrams=${engrams.value.size} · bb=${_blackboard.value.size} · " +
+                    "genes=${genes.value.size} · paid_pin=0 · " +
+                    "projects=${projects.value.size} · airGap=${_airGapState.value.airGap.airGapped} · " +
+                    "ramFree=${ramTelemetry.value.availableMb}MB"
+            override fun modelsSummary(): String =
+                if (models.value.isEmpty()) "No local .gguf models loaded."
+                else models.value.joinToString("\n") { "- ${it.displayName} [${it.role}]" }
+            override fun engramsSummary(): String =
+                "${engrams.value.size} engram(s) · pinned=${engrams.value.count { it.isPinned }}"
+            override fun blackboardSummary(): String =
+                if (_blackboard.value.isEmpty()) "BB ∞ is empty."
+                else "BB ∞ (${_blackboard.value.size} entries, latest 5):\n" +
+                    _blackboard.value.takeLast(5).joinToString("\n") { "- [${it.source}] ${it.summary.take(90)}" }
+            override fun meshSummary(): String =
+                "LAN=${meshState.value.isLanMeshRunning} · peers=${meshState.value.peers.size} · tx=${meshState.value.packetsSent} rx=${meshState.value.packetsReceived}"
+            override fun peersSummary(): String =
+                if (meshState.value.peers.isEmpty()) "No live mesh peers discovered."
+                else meshState.value.peers.joinToString("\n") { "- ${it.label} (${it.endpoint})" }
+            override fun calienSummary(): String =
+                com.example.engine.CalienBeaconMatrixEngine.describeInstanceStateMatrix(_calienMatrix.value) + "\n" +
+                    com.example.engine.CalienHorizontalSyncEngine.describeSyncStatus(_calienMatrix.value)
+            override fun forkCompareSummary(): String {
+                val forks = com.example.engine.AppOperatorKnowledgeEngine.defaultIntegrationForks(
+                    calienState = _calienMatrix.value,
+                    meshPeerCount = meshState.value.peers.size,
+                    modelCount = models.value.size
+                )
+                return com.example.engine.AppOperatorKnowledgeEngine.comparePossibilityForks(forks).summary
+            }
+            override fun triggerSync(): String {
+                broadcastCalienHorizontalSync(_calienMatrix.value.mirrorX)
+                return "Triggered zero-toll CALIEN1|SYNC| cascade."
+            }
+            override fun isAirGapped(): Boolean = _airGapState.value.airGap.airGapped
+            override fun setAirGap(enabled: Boolean): String {
+                if (_airGapState.value.airGap.airGapped != enabled) toggleAirGap()
+                return "Air-Gap → ${if (enabled) "ON (external URLs blocked)" else "OFF (offline-first)"}"
+            }
+            override fun setPersonalContext(enabled: Boolean): String {
+                setPersonalContextToAi(enabled)
+                return "Personal AI context → ${if (enabled) "ON" else "OFF"}"
+            }
+            override fun navigate(target: String): String {
+                _agentNavigationEvents.tryEmit(target)
+                return "Navigating → $target"
+            }
+            override fun persistNote(title: String, note: String): String {
+                recordBlackboard("terminal", "$title: $note", "Q4", 0.85f)
+                val stepped = com.example.engine.CalienBeaconMatrixEngine.stepHorizon(_calienMatrix.value)
+                _calienMatrix.value = stepped
+                com.example.engine.NexusPersistentStateStore.saveCalienMatrix(app, stepped)
+                return "Persisted '$title' to BB ∞ & ∅ lineage (∅U=${"%.2f".format(stepped.unnamedState.potentialU)})."
+            }
+            override fun requestUrl(url: String): String {
+                val safe = com.example.engine.AgentActionBridge.validateInternetUrl(url)
+                    ?: return "Rejected unsafe URL (use http:// or https:// only)."
+                if (_airGapState.value.airGap.airGapped) {
+                    return "Blocked — Air-Gap is ON."
+                }
+                recordBlackboard("web_request", safe, "Q4", 0.72f)
+                _snackbars.tryEmit("Link logged for review: ${safe.take(64)}")
+                return "Logged for explicit review: $safe"
+            }
+            override fun currentUiManifest(): com.example.engine.UiManifest = uiManifest.value
+            override fun updateUiManifest(key: String, value: String): String {
+                val (updated, note) = terminalAndUiDelegate.updateUi(app, key, value, actor = "terminal")
+                _darkTheme.value = updated.themeMode != "light"
+                return "UI live updated: $note (saved to filesDir/${com.example.engine.UiManifest.FILE_NAME})"
+            }
+            override fun resetUiManifest(): String {
+                terminalAndUiDelegate.resetUi(app, actor = "terminal_reset")
+                _darkTheme.value = true
+                return "Reset ui_manifest.json to default dark theme."
+            }
+            override fun currentGenes(): List<com.example.engine.NexusGene> = genes.value
+            override fun recordGeneTrial(geneId: String, outcome: com.example.engine.GeneOutcome): String =
+                terminalAndUiDelegate.recordGeneTrial(app, geneId, outcome)
+            override fun spliceGene(
+                parentId: String,
+                newId: String,
+                trigger: String,
+                surface: String,
+                precondition: String,
+                actionOp: String
+            ): String = terminalAndUiDelegate.spliceGene(app, parentId, newId, trigger, surface, precondition, actionOp)
+            override fun paidPinAuditSummary(): String =
+                com.example.engine.NexusGeneEngine.auditFreeSubstrate(
+                    genes = genes.value,
+                    airGapped = _airGapState.value.airGap.airGapped
+                ).summary
+        }
+        terminalAndUiDelegate.runCommand(clean, bridge)
+    }
+
+    fun openCommandTerminal() {
+        _agentNavigationEvents.tryEmit("terminal")
+    }
+
+    fun updateLiveUi(key: String, value: String) {
+        val (updated, note) = terminalAndUiDelegate.updateUi(getApplication(), key, value, actor = "ui_tuner")
+        _darkTheme.value = updated.themeMode != "light"
+        _snackbars.tryEmit("UI updated: $note")
+    }
+
+    fun resetLiveUi() {
+        terminalAndUiDelegate.resetUi(getApplication(), actor = "ui_tuner_reset")
+        _darkTheme.value = true
+        _snackbars.tryEmit("Reset ui_manifest.json to default dark theme.")
+    }
+
+    fun toggleGeneShareOptIn(geneId: String, enabled: Boolean) {
+        val msg = terminalAndUiDelegate.toggleGeneShareOptIn(getApplication(), geneId, enabled)
+        _snackbars.tryEmit(msg)
+    }
+
+    fun sendOptInGeneFrame(geneId: String) {
+        val gene = genes.value.firstOrNull { it.id.equals(geneId, ignoreCase = true) } ?: return
+        if (!gene.shareOptIn) {
+            _snackbars.tryEmit("Enable Opt-In on ${gene.id} before sending (never default broadcast).")
+            return
+        }
+        if (_airGapState.value.airGap.airGapped) {
+            _snackbars.tryEmit("Air-Gap is ON — opt-in gene stays local.")
+            return
+        }
+        val origin = offlineMeshEngine.currentAnonNodeId().ifBlank { "nexus-node" }
+        val frame = com.example.engine.NexusGeneEngine.buildSignedOptInFrame(gene, origin)
+        if (frame == null) {
+            _snackbars.tryEmit("Gene frame blocked by paid_pin=0 or PII guard.")
+            return
+        }
+        offlineMeshEngine.sendGeneFrame(frame) { ok ->
+            _snackbars.tryEmit(
+                if (ok) "Sent opt-in NXGENE1|S| (${gene.id}, TTL=3, CRC verified)."
+                else "Gene framed locally; no active LAN mesh broadcast."
+            )
+        }
+    }
+
+    fun stageGeneFrame(rawFrame: String) {
+        val selfId = offlineMeshEngine.currentAnonNodeId()
+        val msg = terminalAndUiDelegate.stageIncomingGeneFrame(getApplication(), rawFrame, selfId)
+        _snackbars.tryEmit(msg)
+    }
+
+    fun approveStagedGene(packetId: String) {
+        val msg = terminalAndUiDelegate.approveStagedGene(getApplication(), packetId)
+        _snackbars.tryEmit(msg)
+    }
+
+    fun dismissStagedGene(packetId: String) {
+        val msg = terminalAndUiDelegate.dismissStagedGene(getApplication(), packetId)
+        _snackbars.tryEmit(msg)
+    }
+
+    fun rollbackLastGeneMerge() {
+        val msg = terminalAndUiDelegate.rollbackLastGeneMerge(getApplication())
+        _snackbars.tryEmit(msg)
+    }
+
+    fun recordGeneTrialOutcome(geneId: String, outcome: com.example.engine.GeneOutcome) {
+        val msg = terminalAndUiDelegate.recordGeneTrial(getApplication(), geneId, outcome)
+        _snackbars.tryEmit(msg)
+    }
+
+    private fun currentGeneWinRate(): Float {
+        val gs = genes.value
+        if (gs.isEmpty()) return 0.67f
+        return gs.map { it.fitness }.average().toFloat().coerceIn(0f, 1f)
+    }
+
+    fun currentOverseerProposal(): com.example.engine.OverseerTuneProposal =
+        com.example.engine.DeviceOverseerAutoTuneEngine.recommend(
+            profile = overseerTuneProfile.value,
+            availableRamMb = ramTelemetry.value.availableMb.toInt(),
+            thermalLevel = _thermalProfile.value.level.name,
+            geneWinRate = currentGeneWinRate(),
+            airGapped = _airGapState.value.airGap.airGapped,
+            currentDensity = uiManifest.value.densityMode,
+            currentFontScale = uiManifest.value.fontScale
+        )
+
+    fun sampleOverseerTune() {
+        val sample = com.example.engine.OverseerDeviceSample(
+            availableRamMb = ramTelemetry.value.availableMb.toInt(),
+            thermalLevel = _thermalProfile.value.level.name,
+            avgTokPerSec = _selfTuning.value.avgTokensPerSec,
+            geneWinRate = currentGeneWinRate(),
+            meshPeerCount = meshState.value.peers.size,
+            airGapped = _airGapState.value.airGap.airGapped
+        )
+        val next = terminalAndUiDelegate.observeDeviceSample(getApplication(), sample)
+        engineManager.setOverseerTuneProfile(next)
+        engineManager.setThermalLevel(_thermalProfile.value.level)
+        _snackbars.tryEmit(next.lastLearnedNote)
+    }
+
+    fun applyOverseerTune() {
+        val proposal = currentOverseerProposal()
+        val (next, msg) = terminalAndUiDelegate.applyOverseerTune(getApplication(), proposal)
+        engineManager.setOverseerTuneProfile(next)
+        _snackbars.tryEmit(msg)
+    }
+
+    fun revertOverseerTune() {
+        val (next, msg) = terminalAndUiDelegate.revertOverseerTune(getApplication())
+        engineManager.setOverseerTuneProfile(next)
+        _snackbars.tryEmit(msg)
     }
 
     fun setMirrorMode(enabled: Boolean) {
@@ -5672,6 +6042,165 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         downloadManager.registerJob("import_${System.currentTimeMillis()}", job)
     }
 
+    /**
+     * Zero-permission Universal File Mesh importer: accepts ANY file list via SAF OpenMultipleDocuments.
+     * - Standalone `.gguf` LLMs route into the Vault + Universal Auto-Tuner
+     * - `mmproj-*.gguf` vision projectors route into the MMPROJ Vision Slot
+     * - Everything else (split shards, .safetensors, .onnx, .pte, .nxgene, docs, archives, binaries)
+     *   is staged beside local files in `filesDir/universal_file_mesh/` (never overwriting).
+     */
+    fun importAnyMeshUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            var routedGgufs = 0
+            var routedMmproj = 0
+            var stagedGenes = 0
+            val stagingDir = com.example.engine.UniversalFileMeshEngine.stagingDir(ctx)
+            val newEntries = mutableListOf<com.example.engine.StagedMeshFile>()
+
+            for (uri in uris) {
+                val displayName = withContext(Dispatchers.IO) {
+                    runCatching {
+                        ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (c.moveToFirst() && idx >= 0) c.getString(idx) else null
+                        }
+                    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "mesh_file.bin"
+                }
+
+                val kind = com.example.engine.UniversalFileMeshEngine.classifyFile(displayName)
+                when (kind) {
+                    com.example.engine.MeshFileKind.GGUF_LLM -> {
+                        importLocalGguf(uri, null)
+                        routedGgufs++
+                    }
+                    com.example.engine.MeshFileKind.GGUF_MMPROJ -> {
+                        importMmprojFromUri(uri)
+                        routedMmproj++
+                    }
+                    else -> {
+                        val entry = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val dest = com.example.engine.UniversalFileMeshEngine.uniqueDestFile(stagingDir, displayName)
+                                val input = ctx.contentResolver.openInputStream(uri) ?: error("Could not open stream")
+                                input.use { src ->
+                                    dest.outputStream().use { out -> src.copyTo(out) }
+                                }
+                                if (dest.length() == 0L) {
+                                    dest.delete()
+                                    error("Empty file")
+                                }
+                                val hash = com.example.engine.UniversalFileMeshEngine.sha256Short(dest)
+                                com.example.engine.StagedMeshFile(
+                                    fileName = dest.name,
+                                    localPath = dest.absolutePath,
+                                    sizeBytes = dest.length(),
+                                    sha256Short = hash,
+                                    kind = kind,
+                                    summary = com.example.engine.UniversalFileMeshEngine.buildSummary(dest, kind)
+                                )
+                            }.getOrNull()
+                        }
+                        if (entry != null) {
+                            newEntries.add(entry)
+                            if (entry.kind == com.example.engine.MeshFileKind.NEXUS_GENE) {
+                                val raw = withContext(Dispatchers.IO) {
+                                    runCatching { File(entry.localPath).readText() }.getOrDefault("")
+                                }
+                                raw.lineSequence()
+                                    .map { it.trim() }
+                                    .filter { it.startsWith(com.example.engine.NexusGeneEngine.SIGNED_PREFIX) }
+                                    .forEach { frame ->
+                                        stageGeneFrame(frame)
+                                        stagedGenes++
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (newEntries.isNotEmpty()) {
+                val merged = (newEntries + _fileMeshState.value.files).take(120)
+                val note = buildString {
+                    append("Staged ${newEntries.size} mesh file(s)")
+                    if (stagedGenes > 0) append(" · $stagedGenes dormant NXGENE1 frame(s)")
+                    if (routedGgufs > 0) append(" · $routedGgufs GGUF queued")
+                    if (routedMmproj > 0) append(" · $routedMmproj mmproj queued")
+                }
+                val next = com.example.engine.UniversalFileMeshState(files = merged, lastAction = note)
+                _fileMeshState.value = next
+                withContext(Dispatchers.IO) {
+                    com.example.engine.UniversalFileMeshEngine.save(ctx, next)
+                }
+                _snackbars.tryEmit(note)
+            } else if (routedGgufs > 0 || routedMmproj > 0) {
+                _snackbars.tryEmit("Routing $routedGgufs GGUF LLM(s) & $routedMmproj mmproj projector(s) to Vault")
+            } else {
+                _snackbars.tryEmit("No files could be imported from selection")
+            }
+        }
+    }
+
+    /** Re-runs UniversalGgufAutoTuner across every installed Vault model using live RAM & thermals. */
+    fun autoTuneAllModels() {
+        val current = models.value
+        if (current.isEmpty()) {
+            _snackbars.tryEmit("Import a .gguf model first to auto-tune")
+            return
+        }
+        viewModelScope.launch {
+            engineManager.refreshRamTelemetry()
+            val ram = ramTelemetry.value
+            val thermal = _thermalProfile.value.level
+            val overseer = terminalAndUiDelegate.overseerTune.value
+            var tunedCount = 0
+            for (model in current) {
+                val plan = withContext(Dispatchers.IO) {
+                    com.example.engine.UniversalGgufAutoTuner.planForFile(
+                        file = File(model.filePath),
+                        ram = ram,
+                        thermalLevel = thermal,
+                        overseerTune = overseer,
+                        roleHint = model.role,
+                        allowExtendedResponses = _allowExtendedResponses.value,
+                        rawUncappedStreaming = engineManager.rawUncappedStreaming
+                    )
+                }
+                val updated = com.example.engine.UniversalGgufAutoTuner.applyPlanToEntity(model, plan)
+                repository.saveModel(updated, exclusiveRole = false)
+                tunedCount++
+            }
+            _snackbars.tryEmit("Auto-tuned $tunedCount model(s) for ${ram.availableMb} MB free RAM (${thermal.name})")
+        }
+    }
+
+    fun feedStagedMeshFileToChat(entry: com.example.engine.StagedMeshFile) {
+        viewModelScope.launch {
+            val snippet = withContext(Dispatchers.IO) {
+                com.example.engine.UniversalFileMeshEngine.readSnippet(entry, maxChars = 2400)
+            }
+            sendChatPrompt(
+                "Analyze this staged mesh file (${entry.fileName}, ${entry.kind.label}, sha:${entry.sha256Short}):\n\n$snippet"
+            )
+        }
+    }
+
+    fun removeStagedMeshFile(entry: com.example.engine.StagedMeshFile) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { File(entry.localPath).delete() } }
+            val next = com.example.engine.UniversalFileMeshState(
+                files = _fileMeshState.value.files.filterNot { it.id == entry.id },
+                lastAction = "Removed ${entry.fileName} from file mesh."
+            )
+            _fileMeshState.value = next
+            withContext(Dispatchers.IO) { com.example.engine.UniversalFileMeshEngine.save(ctx, next) }
+            _snackbars.tryEmit("Removed ${entry.fileName}")
+        }
+    }
+
     fun downloadCatalogModel(item: CatalogGgufModel) {
         if (transfers.value.containsKey(item.id)) {
             _snackbars.tryEmit("${item.name} is already downloading")
@@ -5757,15 +6286,18 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             availableRamMb = ram.availableMb,
             isFreeBeing = isFreeBeing
         )
-        val tuned = com.example.engine.DeviceAutoTuner.compute(
+        val plan = com.example.engine.UniversalGgufAutoTuner.plan(
+            fileName = file.name,
+            modelSizeMb = sizeMb,
+            inspection = inspection,
             totalRamMb = ram.totalMb,
             availableRamMb = ram.availableMb,
             cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2),
-            modelSizeMb = sizeMb,
-            requestedContextTokens = (inspection.nativeContextLength ?: recommendedProfile.targetContext).coerceIn(512, 4096),
-            requestedMaxTokens = recommendedProfile.targetMaxTokens,
-            requestedThreads = recommendedProfile.maxThreads,
-            thermalLevel = _thermalProfile.value.level
+            thermalLevel = _thermalProfile.value.level,
+            overseerTune = terminalAndUiDelegate.overseerTune.value,
+            roleHint = resolvedRole.key,
+            allowExtendedResponses = _allowExtendedResponses.value,
+            rawUncappedStreaming = engineManager.rawUncappedStreaming
         )
 
         val entity = GgufModelEntity(
@@ -5784,15 +6316,16 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             quantization = inspection.quantization,
             ggufVersion = inspection.version,
             tensorCount = inspection.tensorCount,
-            contextLength = tuned.recommendedContextTokens,
-            maxTokens = tuned.recommendedMaxTokens,
-            threads = tuned.recommendedThreads,
-            temperature = when {
-                isFreeBeing -> recommendedProfile.targetTemperature
-                resolvedRole == ModelRole.CODER -> 0.25f
-                resolvedRole == ModelRole.REASONING -> 0.45f
-                else -> recommendedProfile.targetTemperature
+            contextLength = plan.recommendedContextTokens,
+            maxTokens = if (plan.recommendedMaxTokens == com.example.engine.OptInPipelineEngine.RAW_UNCAPPED_OUTPUT_SENTINEL) {
+                recommendedProfile.targetMaxTokens
+            } else {
+                plan.recommendedMaxTokens
             },
+            threads = plan.recommendedThreads,
+            temperature = if (isFreeBeing) recommendedProfile.targetTemperature else plan.recommendedTemperature,
+            topP = plan.recommendedTopP,
+            repeatPenalty = plan.recommendedRepeatPenalty,
             systemPrompt = when {
                 isFreeBeing -> com.example.engine.FreeBeingOverseerEngine.MOST_FREE_MATHS_SYSTEM_PROMPT
                 resolvedRole == ModelRole.CODER -> recommendedProfile.systemPrompt
@@ -5802,7 +6335,7 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
 
         repository.saveModel(entity, exclusiveRole = !slotAlreadyTaken)
         engineManager.refreshRamTelemetry()
-        _snackbars.tryEmit("Auto-tuned ${entity.displayName} (${tuned.summary}) → ${resolvedRole.label}")
+        _snackbars.tryEmit("Auto-tuned ${entity.displayName} (${plan.rationale}) → ${resolvedRole.label}")
     }
 
     private fun inferSmartRole(fileName: String, existing: List<GgufModelEntity>): ModelRole {
@@ -6195,15 +6728,29 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             .takeIf { it.isNotBlank() }
             ?.let { "Persistent State Context: $it" }
             .orEmpty()
-        val capDirective = com.example.engine.AgentActionBridge.buildCapabilityDirective(roleObj, roleProfile)
+        val airGapNow = _airGapState.value.airGap.airGapped
+        val capDirective = com.example.engine.AgentActionBridge.buildCapabilityDirective(
+            role = roleObj,
+            profile = roleProfile,
+            airGapped = airGapNow
+        )
+        val overseerBrief = com.example.engine.UpgradeOverseerEngine.buildOverseerPostureBrief(
+            airGapped = airGapNow,
+            grantedCapabilities = roleProfile.granted.size,
+            totalCapabilities = com.example.engine.AgentCapability.entries.size
+        )
         val grad = _gradienceState.value
         val allowPersonal = _autoContextEnabled.value && grad.sharePersonalToLocalAi
         val appManualDirective = com.example.engine.AppOperatorKnowledgeEngine.buildAppManualDirective(
             modelCount = models.value.size,
             meshPeerCount = meshState.value.peers.size,
             calienState = _calienMatrix.value,
-            airGapped = _airGapState.value.airGap.airGapped,
-            gradienceState = grad
+            airGapped = airGapNow,
+            gradienceState = grad,
+            uiManifest = uiManifest.value,
+            activeGenes = genes.value,
+            geneQuery = latestUserText,
+            overseerTune = overseerTuneProfile.value
         )
         val packet = ContextChainEngine.assemblePromptContext(
             baseSystemPrompt = baseSystem,
@@ -6218,6 +6765,7 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             voiceDirective = if (systemPromptOverride == null) voiceDirective else null,
             coupledDirective = listOf(
                 appManualDirective,
+                overseerBrief,
                 preEval.contextDirective,
                 if (allowPersonal) persistentContextDirective else "",
                 freedomDirective,

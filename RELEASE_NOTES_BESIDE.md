@@ -118,3 +118,119 @@
 - **Expanded `AppOperatorKnowledgeTest.kt`** (+2 tests).
 - **Verified receipt:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` → **`BUILD SUCCESSFUL`**, **`39 files, 232 tests, 0 failures, 0 errors, 0 skipped`**.
 - **Hold status:** `v11.3` remains **held** until physical multi-device `T12` hardware verification is recorded outside this cloud container.
+
+---
+
+## Entry 2026-12-29T14:37-08:00 · AudioRecord Initialization Fix (`status: -1` / error `-20`)
+
+- **Root causes fixed (`AudioInputProbe.kt`, `MicArrayBeamformerEngine.kt`, `AcousticModemEngine.kt`, `LocalForgeViewModel.kt`):**
+  - `AcousticModemEngine.startListening()` (and `toggleGibberLinkMode()`) now verify `RECORD_AUDIO` permission and an active capture input device (`AudioManager.GET_DEVICES_INPUTS`) before constructing `AudioRecord`, and immediately track/release `activeRecorder` on `stopListening()`.
+  - `MicArrayBeamformerEngine.start()` now checks `AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED` before requesting `AudioSource.UNPROCESSED` (preventing guaranteed `AudioFlinger::createRecord_l(0) status: -1` / error `-20` on unsupported devices/emulators), releases failed uninitialized candidates immediately so native tracks never leak, stops retrying immediately on `SecurityException`, adds `44_100 Hz` mono fallback, and verifies `RECORDSTATE_RECORDING`.
+  - Coordinated mutual exclusion so starting the beamformer stops acoustic RX (and vice versa) instead of contending for the same `AudioFlinger` record track.
+- **Added `AudioInputProbeTest.kt`** (3 new tests).
+- **Verified receipt:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` → **`BUILD SUCCESSFUL`**, **`40 files, 235 tests, 0 failures, 0 errors, 0 skipped`**.
+
+---
+
+## Entry 2026-12-29T14:50-08:00 · Offline-First & Play Dependency Audit (`v11.2.4`)
+
+- **Audit result (`VERIFIED` on disk):** Zero Firebase, zero Play Services location (`play-services-location` commented out), zero ads, zero Play Billing, zero cloud API keys required. Core compute (local `.gguf` via `llamatik`, `Room`, `DataStore`, `AcousticModemEngine`, `OfflineMeshEngine`, `CALIEN1|SYNC|`, `Forge`, `nexus.site`, `AppOperatorKnowledgeEngine`) runs offline locally; `SpeechRecognizer` requests `EXTRA_PREFER_OFFLINE = true`.
+- **Fixed sneaky auto-network leak (`LiveTerrainMapCanvas.kt`, `NexusGlobePane.kt`):**
+  - `SlippyTileCache.fetchTile(...)` previously fetched `https://tile.opentopomap.org/...` automatically when opening the terrain map with no Air-Gap check.
+  - Now strictly **offline-first by default** (`allowRemoteTiles = false`), reads cached local tiles only, hard-blocks remote fetches when `Air-Gap` is active, and adds an explicit `48.dp` opt-in **`Tiles: Offline` / `Tiles: Net+Cache`** toggle (`terrain_remote_tiles_toggle`).
+- **Remaining optional user-triggered network actions only:** HuggingFace `.gguf` URL download, loopback/LAN OpenAI-compatible endpoints, Play Store update link, and user-entered external links.
+- **Verified receipt:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` → **`BUILD SUCCESSFUL`**, **`40 files, 235 tests, 0 failures, 0 errors, 0 skipped`**.
+
+---
+
+## Entry 2026-12-29T14:56-08:00 · Model & Overseer Agency (Code, Navigate, Open-Internet Bridge, Persist)
+
+- **Extended `AgentActionBridge.kt`** with 4 new revocable, audited per-role capabilities (all default `TRUE`, toggleable in **Comms → AI Partners**):
+  - `CODE_WORKSPACE` (`[NEXUS_WRITE_CODE: path | code]`) — writes safely into active Forge workspace + refreshes static preview; rejects `..`, absolute paths, and `.dex`/`.jar`/`.so`/`.apk`/`.aab`/`.sh`/`.bin`/`.exe`.
+  - `NAVIGATE_APP` (`[NEXUS_NAVIGATE: router|forge|engrams|vault|hub|comms|globe|resonance|photo|math|voice|ring]`) — routed via `LocalForgeViewModel.agentNavigationEvents` into `LocalForgeApp`.
+  - `OPEN_INTERNET_BRIDGE` (`[NEXUS_OPEN_URL: https://... | purpose]`) — validates `http://`/`https://` only (rejects `file://`/`javascript:`/`content:`/`intent:`), hard-blocked whenever `Air-Gap` is ON, and surfaced for human review instead of silent background requests.
+  - `PERSIST_STATE` (`[NEXUS_PERSIST: title | note]`) — durably appends to unlimited `SharedBlackboard` (`BB ∞`) and advances/saves `CalienBeaconMatrixEngine` `∅` lineage.
+- **Updated `AppOperatorKnowledgeEngine.kt` & `UpgradeOverseerEngine.kt`:** every GGUF and overseer now receives explicit posture awareness of offline-first default, open-internet link bridge, Forge coding/preview, navigation, persistence, and honest Android sandbox boundaries (no arbitrary OS shell or `.dex`/`.so` dynamic code loading).
+- **Added test coverage** in `MeshWatchdogAndAgentTest.kt`.
+- **Verified receipt:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon` → **`BUILD SUCCESSFUL`**, **`40 files, 236 tests, 0 failures, 0 errors, 0 skipped`**.
+
+## Entry 2026-12-29T16:14-08:00 — Keyboard Fixes, App-Wide Command Terminal & Live `ui_manifest.json`
+- **App-wide keyboard fixes**:
+  - `LocalForgeApp.kt`: hides bottom `NavigationBar` while `WindowInsets.ime.getBottom(density) > 0` and applies `.consumeWindowInsets(innerPadding)` on the outer layout row to eliminate double-inset spacing with `imePadding()`.
+  - `CommandDeckSheet.kt`: added `.imePadding().navigationBarsPadding()` on the modal root column covering all 8 Command Deck tabs.
+  - `OfflineCommsPane.kt` & `NexusUnifiedDeckCard.kt`: removed redundant inner `.imePadding()` to stop double-padding jumps inside `CommandDeckSheet`.
+  - `RouterChatScreen.kt` & `MirrorCompanionScreen.kt`: added `KeyboardOptions(imeAction = ImeAction.Send)`, `KeyboardActions(onSend = ...)`, and `keyboard?.hide(); focusManager.clearFocus()` on send.
+- **App-wide Command Terminal (`>_`)**:
+  - Added `NexusCommandTerminalEngine.kt` and `NexusCommandTerminalSheet.kt` mounted from the TopAppBar (`open_command_terminal_button`) and reachable via `nav terminal`.
+  - Scoped to app `filesDir`, active `forge/` workspace, and user-granted SAF folder status summary (`folder-status`), plus app, Horizon/Calien, mesh/network, Air-Gap-guarded `url`, and live `ui` commands. Blocks path traversal (`..`/absolute paths) and executable extensions (`.dex`, `.jar`, `.so`, `.apk`, `.aab`, `.sh`, `.bin`, `.exe`). No arbitrary OS shell or broad storage permission.
+- **Live UI self-manifest (`filesDir/ui_manifest.json` + root seed)**:
+  - Added `UiSelfManifestEngine.kt` and repo seed `/ui_manifest.json` describing active theme, accent preset (`default`/`emerald`/`amber`/`violet`/`cyan`/`rose`), corner radius (`8..28dp`), font scale (`0.85..1.25`), density mode, optional live status banner, and screen inventory.
+  - Wired into `Theme.kt` and `MainActivity.kt` so updates apply live without restarting.
+  - Added `AgentCapability.UPDATE_LIVE_UI`, `[NEXUS_UI_UPDATE: key=val | ...]`, and prompt summary injection via `AppOperatorKnowledgeEngine.kt` so local GGUFs can inspect and update the UI live when permitted.
+- **Verification**:
+  - Added `TerminalAndUiManifestTest.kt` (4 tests covering JSON round-trip/clamping, scoped file ops + traversal/DCL blocks, UI/app/network commands, and `NEXUS_UI_UPDATE` parsing/gating).
+  - `./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon`: `BUILD SUCCESSFUL` — **41 files, 240 tests, 0 failures, 0 errors, 0 skipped**.
+  - **Hold**: **`v11.3`** remains held pending physical multi-device **`T12`** hardware verification outside this cloud container.
+
+## Entry 2026-12-30T16:04-08:00 — Gene Store Splice, Mesh Repairs, Human-Flow Retest & `v17.0` Reconciliation
+- **Version reconciliation**: Aligned notes with `app/build.gradle.kts` (`versionCode = 17`, `versionName = "17.0"`). `/status.json` now reports live `BuildConfig.VERSION_NAME` and `VERSION_CODE` alongside `protocol_version = "11.2.2"`, `paid_pin = 0`, `free_ai = true`, and `free_wifi = true`.
+- **Root-cause debugging & mesh/flow repairs**:
+  - Fixed the final Kotlin warning in `MeshWebRtcEngine.kt` (`SimpleSdpObserver` params renamed to `sdp` / `error`, including line 535 `ans` → `sdp`).
+  - Fixed deprecated `SoftApConfiguration.ssid` warning on API 33+ in `NexusNeighborWifiEngine.kt` using `wifiSsid`.
+  - Fixed `TerminalAndUiDelegate.spliceGene` identity comparison (`updated !== prior`) so disk persistence runs only when a child gene is actually spliced.
+  - Added `"NXGENE1|"` to `MeshAutoCipherEngine.OPEN_PREFIXES` (retaining automatic PII upgrade to `PRIVATE_PAYLOAD`).
+  - Fixed 2 real test regressions caught by `AppOperatorKnowledgeTest` and `OverseerSubstrateTest` by preserving `"Being/Tool context"`, `"Possibility-fork reasoning"`, `"Pirate Radio"`, `"Relay Svc"`, `"Foreground Relay Service"`, `"FBCP1"`, and `"wallpaper"` inside `AppOperatorKnowledgeEngine` and `ModelCapabilityAtlas` alongside compact Gene tuples (`G[...]`), Terminal (`>_`), `CALIEN1|SYNC|`, and `paid_pin=0`.
+  - Extended `LocalForgeHumanFlowTest` with `humanWalkthrough_commandTerminal_genes_paidAudit_andLiveUiManifest` (scrolling quick chips and verifying clean close back to Router Chat).
+- **Paid-pin audit**: Confirmed zero billing SDKs, zero ads, zero Firebase, zero paid API keys, and zero `play-services-*` dependencies (`paid_pin=0`).
+- **Verified receipts**:
+  - `./gradlew :app:testDebugUnitTest --no-daemon`: `BUILD SUCCESSFUL in 2m 7s` — **42 files, 245 tests, 0 failures, 0 errors, 0 skipped**.
+  - `./gradlew :app:assembleDebug --no-daemon`: `BUILD SUCCESSFUL in 35s` — `app-debug.apk` **304.15 MB** (`assets/self_source/` compressed **868.0 KB** / raw 3,210.2 KB; `native_libs` **272.62 MB**).
+  - `:app:compileReleaseKotlin` & `:app:compileReleaseJavaWithJavac`: passed cleanly; **`:app:minifyReleaseWithR8` hit the cloud container's 6-minute `exec-stream` timeout** — run R8 release shrinking on local hardware or GitHub Actions (or set `isMinifyEnabled = false` temporarily if packaging release inside this container).
+  - **Hold**: Physical multi-device **`T12`** hardware verification remains required outside this cloud container.
+
+
+---
+
+### Entry 2026-12-30T16:28-08:00 — Consent-Gated `NXGENE1|S|` Exchange, Live UI Tuner, Learning Device Auto-Tune Overseer & Opt-In R8 Flag
+
+- **Compact Gene Exchange (`NXGENE1|S|`)** — `exchange = opt_in_send ∧ staged_receive ∧ approve_merge ∧ Var(ω)>0`:
+  - `NexusGeneEngine.kt` upgraded to v2 (`shareOptIn = false` default, `StagedGene`, `GeneExchangeState`, backward-compatible v1/v2 JSON & legacy codec).
+  - **Send**: strictly opt-in per Gene (`toggleGeneShareOptIn`), disabled while Air-Gapped, never default broadcast.
+  - **Receive**: `OfflineMeshEngine.kt` routes `NXGENE1|S|` over UDP `:47470` into dormant quarantine only (`verifyAndStageIncoming`: CRC32, TTL, dedup, self-origin, paid-pin, and PII guards).
+  - **Merge**: manual one-tap `approveStagedGene` saves a rollback snapshot and forks colliding IDs beside local (`_P<HASH>`) instead of overwriting.
+- **Live UI Tuner & Direct Terminal Access**:
+  - `GeneUiAndOverseerCards.kt` adds always-expanded `GeneExchangeCard`, `LiveUiTunerCard` (live edits to `filesDir/ui_manifest.json` with Reset and one-tap `>_ Terminal` button), and `OverseerAutoTuneCard`, mounted in `NexusSynthesisDeckCard.kt`.
+  - Fixed `CommandDeckHost.kt` bundle plumbing (`collectEcosystemUiBundle` → `buildEcosystemUiBundle`) and replaced deprecated `Icons.Filled.Send` with `Icons.AutoMirrored.Filled.Send`.
+- **Learning Device Auto-Tune Overseer**:
+  - Added `DeviceOverseerAutoTuneEngine.kt` persisting telemetry samples, active profile, and rollback snapshots to `filesDir/overseer_autotune_v1.json`.
+  - Proposes reversible tuning deltas from device RAM, thermals, token speed, and Gene win-rate (`Observe` / `Apply` / `Revert`) and feeds a 1-line summary into `AppOperatorKnowledgeEngine.buildAppManualDirective`.
+- **Release R8 Configuration** — `ship_first ∧ shrink_optional ∧ receipt_before_default`:
+  - `app/build.gradle.kts` now keeps `isMinifyEnabled = false` and `isShrinkResources = false` by default on `release` (preserving `signingConfigs`, `versionCode = 17`, `versionName = "17.0"`).
+  - Opt-in CI shrinking enabled via `-Pnexus.r8=true` with `proguard-rules.pro` kept beside.
+- **Verification Receipts**:
+  - `:app:testDebugUnitTest --no-daemon`: **43 files, 247 tests, 0 failures, 0 errors, 0 skipped** (includes new `GeneExchangeAndOverseerAutoTuneTest.kt`).
+  - `:app:assembleDebug --no-daemon`: **BUILD SUCCESSFUL**, **0 Kotlin warnings**, `app/build/outputs/apk/debug/app-debug.apk` = **305M**.
+  - `:app:compileReleaseKotlin --no-daemon` (default `nexus.r8=false`): **BUILD SUCCESSFUL**, **0 Kotlin warnings**.
+  - **Standing Hold**: Physical multi-device **`T12`** hardware pass (UDP `:47470` two-phone `NXGENE1|S|` / `CALIEN1|SYNC|` relay, mic `AudioRecord`, real `.gguf` RAM/thermals, hotspot uplink, and keyboard feel) and CI `-Pnexus.r8=true` shrinking verification remain outside this cloud container.
+
+
+---
+
+### Entry 2026-12-30T16:43-08:00 — Universal GGUF Auto-Tuner & Zero-Permission File Mesh Loader
+
+- **`UniversalGgufAutoTuner.kt`** (header-aware planning for any LLM GGUF):
+  - Reads real binary GGUF metadata (weights + FP16 KV cache MB/1K, native context, architecture, model name) plus live RAM/CPU/thermal state and learned `OverseerTuneProfile` (`learnedRamSensitivity`, `targetTempDelta`, `targetMaxTokens`).
+  - Auto-detects prompt templates across **Gemma**, **Llama 3.x**, **Mistral `[INST]`**, **Phi-3 / Phi-4**, **Command-R**, **DeepSeek-R1**, and **ChatML (Qwen/SmolLM2/Universal)**.
+  - Auto-detects **split GGUF shards** (`-00001-of-0000N.gguf`) and **`mmproj` vision projectors**.
+  - Builds a **progressive fallback ladder** (`Primary → Step-Down → Safe-RAM → Ultra-Minimal`).
+- **`UniversalFileMeshEngine.kt`** (`filesDir/universal_file_mesh_v1.json`):
+  - Zero-permission staging catalog accepting any file via Android SAF `OpenMultipleDocuments`: routes standalone `.gguf` LLMs to Vault, `mmproj-*.gguf` to the MMPROJ slot, and stages split shards, `.safetensors`/`.onnx`/`.pte`/`.bin`/`.tflite`, `.nxgene` packs (auto-staging dormant `NXGENE1|S|` lines), docs (`TXT/MD/JSON/CSV/PDF`), archives, and generic binaries beside local data (never overwriting).
+- **`GgufEngineManager.kt` & `LocalForgeViewModel.kt`**:
+  - Wired live `thermalLevel`, `overseerTuneProfile`, `rawUncappedStreaming`, universal chat templates, and **automatic progressive fallback retry** on `LlamaBridge.initGenerateModel(...)` failure.
+  - Upgraded `registerDownloadedOrImportedFile` to use `UniversalGgufAutoTuner.plan(...)`, and added `importAnyMeshUris`, `autoTuneAllModels`, `feedStagedMeshFileToChat`, and `removeStagedMeshFile`.
+- **`UniversalGgufAutoTunerCard.kt` & `GgufVaultScreen.kt`**:
+  - Added always-expanded **Universal GGUF Auto-Tuner** card directly below the primary Vault action row (live RAM/KV fit bar, template/weights/KV/ladder pills, **Load Any LLM / Mesh** multi-file picker, **Tune All**, and staged file mesh rows with **Feed** / **Remove**).
+- **Verification Receipts**:
+  - `:app:testDebugUnitTest --no-daemon`: **44 files, 249 tests, 0 failures, 0 errors, 0 skipped** (includes new `UniversalGgufAutoTunerTest.kt` + updated `LocalForgeHumanFlowTest.kt`).
+  - `:app:assembleDebug --no-daemon`: **BUILD SUCCESSFUL**, **0 Kotlin warnings**.
+  - **Honest Note**: Non-GGUF weight formats (`.safetensors`, `.onnx`, `.pte`, `.bin`) are cataloged/staged beside local files for mesh sharing/export; on-device llama.cpp execution requires `.gguf` format. Real hardware load/RAM/thermal testing on physical Android devices remains outside this cloud container.

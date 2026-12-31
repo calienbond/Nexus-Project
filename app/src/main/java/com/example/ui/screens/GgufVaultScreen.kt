@@ -116,6 +116,13 @@ fun GgufVaultScreen(
     onPauseChunkPull: () -> Unit = {},
     onCancelChunkPull: () -> Unit = {},
     onQueryNetworkSeeds: () -> Unit = {},
+    universalAutoTunePlan: com.example.engine.UniversalAutoTunePlan? = null,
+    lastLoadedRungLabel: String? = null,
+    fileMeshState: com.example.engine.UniversalFileMeshState = com.example.engine.UniversalFileMeshState(),
+    onImportAnyMeshUris: (List<android.net.Uri>) -> Unit = {},
+    onAutoTuneAllModels: () -> Unit = {},
+    onFeedMeshFileToChat: (com.example.engine.StagedMeshFile) -> Unit = {},
+    onRemoveMeshFile: (com.example.engine.StagedMeshFile) -> Unit = {},
     onNotify: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -141,6 +148,14 @@ fun GgufVaultScreen(
     ) { uri ->
         if (uri != null) {
             onImportMmprojUri(uri)
+        }
+    }
+
+    val anyFileMeshPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportAnyMeshUris(uris)
         }
     }
 
@@ -203,6 +218,20 @@ fun GgufVaultScreen(
                     Icon(Icons.Filled.Link, contentDescription = stringResource(R.string.vault_custom_url), modifier = Modifier.size(18.dp))
                 }
             }
+        }
+
+        // Always-expanded Universal GGUF Auto-Tuner & File Mesh loader
+        item {
+            com.example.ui.components.UniversalGgufAutoTunerCard(
+                plan = universalAutoTunePlan,
+                lastLoadedRung = lastLoadedRungLabel,
+                modelCount = models.size,
+                fileMeshState = fileMeshState,
+                onPickAnyFiles = { anyFileMeshPicker.launch(arrayOf("*/*")) },
+                onAutoTuneAllModels = onAutoTuneAllModels,
+                onFeedMeshFileToChat = onFeedMeshFileToChat,
+                onRemoveMeshFile = onRemoveMeshFile
+            )
         }
 
         // Export / Restore full product + modified GGUF configs + version iterations

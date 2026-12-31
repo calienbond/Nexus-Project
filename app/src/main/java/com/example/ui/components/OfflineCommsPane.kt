@@ -823,9 +823,7 @@ fun OfflineCommsPane(
 
                 // Spacious 2-row keyboard-safe composer so typed text is never squeezed on narrow phones
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .imePadding(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(

@@ -98,10 +98,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -159,6 +164,8 @@ fun RouterChatScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var inputText by rememberSaveable { mutableStateOf("") }
     val listState = rememberLazyListState()
     val accents = LocalRoleAccents.current
@@ -699,6 +706,15 @@ fun RouterChatScreen(
                         },
                         minLines = 1,
                         maxLines = 6,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = {
+                            if (inputText.isNotBlank() || attachedImage != null || attachedDocument != null) {
+                                onSendPrompt(inputText)
+                                inputText = ""
+                            }
+                            keyboard?.hide()
+                            focusManager.clearFocus()
+                        }),
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = MaterialTheme.colorScheme.onSurface,
@@ -824,6 +840,8 @@ fun RouterChatScreen(
                                     if (canSend) {
                                         onSendPrompt(inputText)
                                         inputText = ""
+                                        keyboard?.hide()
+                                        focusManager.clearFocus()
                                     }
                                 },
                                 shape = CircleShape,

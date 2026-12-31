@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,12 +81,19 @@ private object SlippyTileCache {
             .build()
     }
 
-    suspend fun fetchTile(cacheDir: File, z: Int, x: Int, y: Int): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun fetchTile(
+        cacheDir: File,
+        z: Int,
+        x: Int,
+        y: Int,
+        allowRemote: Boolean
+    ): Bitmap? = withContext(Dispatchers.IO) {
         val dir = File(cacheDir, "map_tiles").apply { mkdirs() }
         val file = File(dir, "topo_${z}_${x}_${y}.png")
         if (file.exists() && file.length() > 200L) {
             return@withContext runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
         }
+        if (!allowRemote) return@withContext null
         val url = "https://tile.opentopomap.org/$z/$x/$y.png"
         val req = Request.Builder()
             .url(url)
@@ -125,13 +133,17 @@ fun LiveTerrainMapCanvas(
     hardwareTelemetry: HardwareMeshSnapshot,
     meshState: OfflineMeshState,
     pulsePhase: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    airGapped: Boolean = false
 ) {
     val context = LocalContext.current
     val accents = LocalRoleAccents.current
 
     var zoom by remember { mutableIntStateOf(if (hardwareTelemetry.hasGpsFix) 11 else 3) }
     var showTerrain by remember { mutableStateOf(true) }
+    // Offline-first: never hit external map tile servers unless the user explicitly opts in AND Air-Gap is OFF.
+    var allowRemoteTiles by remember { mutableStateOf(false) }
+    val remoteFetchActive = allowRemoteTiles && !airGapped
     var centerLat by remember {
         mutableDoubleStateOf(if (hardwareTelemetry.hasGpsFix) hardwareTelemetry.latitude else 24.0)
     }
@@ -155,8 +167,8 @@ fun LiveTerrainMapCanvas(
     val baseTX = floor(centerTX).toInt()
     val baseTY = floor(centerTY).toInt()
 
-    // Fetch visible 3×3 or 5×3 terrain tile window over network (cached locally for offline use)
-    LaunchedEffect(showTerrain, zoom, baseTX, baseTY) {
+    // Offline-first tile window: reads local cache immediately; fetches remotely only when explicitly opted in.
+    LaunchedEffect(showTerrain, remoteFetchActive, zoom, baseTX, baseTY) {
         if (!showTerrain) return@LaunchedEffect
         for (dy in -1..1) {
             for (dx in -2..2) {
@@ -164,8 +176,14 @@ fun LiveTerrainMapCanvas(
                 if (ty < 0 || ty >= maxTile) continue
                 val tx = ((baseTX + dx) % maxTile + maxTile) % maxTile
                 val key = "${zoom}_${tx}_${ty}"
-                if (!tileBitmaps.containsKey(key)) {
-                    val bmp = SlippyTileCache.fetchTile(context.cacheDir, zoom, tx, ty)
+                if (!tileBitmaps.containsKey(key) || remoteFetchActive) {
+                    val bmp = SlippyTileCache.fetchTile(
+                        cacheDir = context.cacheDir,
+                        z = zoom,
+                        x = tx,
+                        y = ty,
+                        allowRemote = remoteFetchActive
+                    )
                     if (bmp != null) {
                         tileBitmaps[key] = bmp
                     }
@@ -418,9 +436,41 @@ fun LiveTerrainMapCanvas(
             ) {
                 Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(12.dp), tint = accents.custom)
                 Text(
-                    text = if (showTerrain) "© OpenTopoMap / OSM · cached locally" else "Wireframe offline mode",
+                    text = when {
+                        !showTerrain -> "Wireframe offline mode"
+                        airGapped -> "Air-Gap · cached local tiles only"
+                        remoteFetchActive -> "© OpenTopoMap / OSM · caching locally"
+                        else -> "Offline-first · cached tiles only"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Bottom-right explicit opt-in toggle for remote terrain tile caching (48.dp touch target)
+        Surface(
+            onClick = { if (!airGapped) allowRemoteTiles = !allowRemoteTiles },
+            enabled = !airGapped,
+            shape = RoundedCornerShape(10.dp),
+            color = if (remoteFetchActive) accents.custom.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(6.dp)
+                .heightIn(min = 48.dp)
+                .testTag("terrain_remote_tiles_toggle")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = when {
+                        airGapped -> "Air-Gap"
+                        remoteFetchActive -> "Tiles: Net+Cache"
+                        else -> "Tiles: Offline"
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                    color = if (remoteFetchActive) accents.custom else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     maxLines = 1
                 )
             }

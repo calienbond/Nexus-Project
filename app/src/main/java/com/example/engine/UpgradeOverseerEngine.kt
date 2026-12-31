@@ -47,6 +47,20 @@ data class UpgradeOverseerState(
 object UpgradeOverseerEngine {
     private const val STORE_FILE = "upgrade_overseer_state.json"
 
+    /**
+     * Concise posture brief injected alongside model/operator directives so every overseer
+     * knows its real open-internet, coding, navigation, persistence, and rollback boundaries.
+     */
+    fun buildOverseerPostureBrief(
+        airGapped: Boolean,
+        grantedCapabilities: Int,
+        totalCapabilities: Int
+    ): String {
+        val netState = if (airGapped) "AIR-GAP (local-only, external URLs blocked)" else "OFFLINE-FIRST (explicit user-reviewed http/https allowed)"
+        return "OVERSEER POSTURE: perms=$grantedCapabilities/$totalCapabilities · net=$netState · " +
+            "sandbox=Forge code + static preview + tab nav + BB ∞/∅ persist + reversible baseline rollback (no OS shell / .dex/.so DCL)."
+    }
+
     fun evaluateCandidate(
         bundle: ParsedConfigUpdateBundle,
         baseline: StableBaselineSnapshot,

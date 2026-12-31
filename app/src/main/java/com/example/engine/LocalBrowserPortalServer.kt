@@ -141,7 +141,7 @@ class LocalBrowserPortalServer(
                 path == "/status.json" -> Triple(
                     "HTTP/1.1 200 OK",
                     "application/json; charset=utf-8",
-                    """{"version":"11.2.2","fingerprint":"${snap.nodeFingerprint}","tune":"${snap.activeTuneId}","air_gapped":${snap.airGapped},"active_fabrics":${snap.activeFabricCount},"total_fabrics":${snap.fabricCount},"paid_pin":0,"gguf_encryption":false,"passwords_required":false,"auto_join":"${if (snap.airGapped) "AIRGAP_MUTED" else "AUTO_JOINED"}"}"""
+                    """{"version":"${com.example.BuildConfig.VERSION_NAME}","version_code":${com.example.BuildConfig.VERSION_CODE},"protocol_version":"${DigitalGuidestonesEngine.PROTOCOL_VERSION}","fingerprint":"${snap.nodeFingerprint}","tune":"${snap.activeTuneId}","air_gapped":${snap.airGapped},"active_fabrics":${snap.activeFabricCount},"total_fabrics":${snap.fabricCount},"paid_pin":0,"free_ai":true,"free_wifi":true,"gguf_encryption":false,"passwords_required":false,"auto_join":"${if (snap.airGapped) "AIRGAP_MUTED" else "AUTO_JOINED"}"}"""
                 )
                 path == "/moderation" -> Triple(
                     "HTTP/1.1 200 OK",

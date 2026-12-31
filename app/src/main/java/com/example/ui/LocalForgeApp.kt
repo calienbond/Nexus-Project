@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.SelfImprovement
+import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Forum
@@ -58,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -169,7 +173,15 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
     val iterations by viewModel.iterations.collectAsStateWithLifecycle()
     var showExportSheet by remember { mutableStateOf(false) }
     var showCommandDeck by remember { mutableStateOf(false) }
+    var showTerminal by remember { mutableStateOf(false) }
     var deckInitialTab by remember { mutableStateOf(CommandDeckTab.HUB) }
+    val uiManifest by viewModel.uiManifest.collectAsStateWithLifecycle()
+    val terminalHistory by viewModel.terminalHistory.collectAsStateWithLifecycle()
+    val lastUniversalPlan by viewModel.lastUniversalPlan.collectAsStateWithLifecycle()
+    val lastLoadedRungLabel by viewModel.lastLoadedRungLabel.collectAsStateWithLifecycle()
+    val fileMeshState by viewModel.fileMeshState.collectAsStateWithLifecycle()
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     LaunchedEffect(Unit) {
         viewModel.snackbars.collect { msg ->
@@ -187,6 +199,26 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.agentNavigationEvents.collect { rawTarget ->
+            when (rawTarget.lowercase().trim()) {
+                "router", "chat" -> { showCommandDeck = false; navigateTopLevel(ROUTE_ROUTER_CHAT) }
+                "forge", "code" -> { showCommandDeck = false; navigateTopLevel(ROUTE_APP_FORGE) }
+                "engrams", "memory" -> { showCommandDeck = false; navigateTopLevel(ROUTE_ENGRAMS) }
+                "vault", "models" -> { showCommandDeck = false; navigateTopLevel(ROUTE_GGUF_VAULT) }
+                "hub", "horizon", "deck" -> { deckInitialTab = CommandDeckTab.HUB; showCommandDeck = true }
+                "ring", "mesh" -> { deckInitialTab = CommandDeckTab.RING_MESH; showCommandDeck = true }
+                "comms" -> { deckInitialTab = CommandDeckTab.COMMS; showCommandDeck = true }
+                "globe", "map" -> { deckInitialTab = CommandDeckTab.GLOBE; showCommandDeck = true }
+                "resonance", "ncm" -> { deckInitialTab = CommandDeckTab.DISTANCE_LAB; showCommandDeck = true }
+                "photo" -> { deckInitialTab = CommandDeckTab.VISUAL_LAB; showCommandDeck = true }
+                "math" -> { deckInitialTab = CommandDeckTab.MATH_LAB; showCommandDeck = true }
+                "voice" -> { deckInitialTab = CommandDeckTab.VOICE_TUNER; showCommandDeck = true }
+                "terminal", "shell", "cmd" -> { showCommandDeck = false; showTerminal = true }
+            }
         }
     }
 
@@ -276,6 +308,16 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                     },
                     actions = {
                         IconButton(
+                            onClick = { showTerminal = true },
+                            modifier = Modifier.testTag("open_command_terminal_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Terminal,
+                                contentDescription = "Open Nexus Command Terminal",
+                                tint = LocalRoleAccents.current.custom
+                            )
+                        }
+                        IconButton(
                             onClick = {
                                 deckInitialTab = CommandDeckTab.HUB
                                 showCommandDeck = true
@@ -325,7 +367,7 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                 )
             },
             bottomBar = {
-                if (!useNavRail && !mirrorMode) {
+                if (!useNavRail && !mirrorMode && !isImeVisible) {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp,
@@ -379,6 +421,7 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (useNavRail && !mirrorMode) {
                     NavigationRail(
@@ -403,7 +446,23 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    if (uiManifest.statusBanner.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            modifier = Modifier.fillMaxWidth().testTag("live_ui_status_banner")
+                        ) {
+                            Text(
+                                text = uiManifest.statusBanner,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     if (mirrorMode) {
                         androidx.compose.runtime.LaunchedEffect(Unit) {
                             showCommandDeck = false
@@ -570,6 +629,16 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                                 onPauseChunkPull = viewModel::pauseChunkPull,
                                 onCancelChunkPull = viewModel::cancelChunkPull,
                                 onQueryNetworkSeeds = viewModel::queryPeerOverseers,
+                                universalAutoTunePlan = lastUniversalPlan,
+                                lastLoadedRungLabel = lastLoadedRungLabel,
+                                fileMeshState = fileMeshState,
+                                onImportAnyMeshUris = viewModel::importAnyMeshUris,
+                                onAutoTuneAllModels = viewModel::autoTuneAllModels,
+                                onFeedMeshFileToChat = { entry ->
+                                    navigateTopLevel(ROUTE_ROUTER_CHAT)
+                                    viewModel.feedStagedMeshFileToChat(entry)
+                                },
+                                onRemoveMeshFile = viewModel::removeStagedMeshFile,
                                 onNotify = viewModel::notifyMessage
                             )
                         }
@@ -588,9 +657,19 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                         )
                     }
                 }
+                }
             }
         }
     }
+    }
+
+    if (showTerminal) {
+        com.example.ui.components.NexusCommandTerminalSheet(
+            history = terminalHistory,
+            onRunCommand = viewModel::runTerminalCommand,
+            onDismiss = { showTerminal = false },
+            onNotify = viewModel::notifyMessage
+        )
     }
 
     CommandDeckHost(

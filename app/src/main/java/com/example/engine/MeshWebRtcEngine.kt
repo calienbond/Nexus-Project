@@ -532,11 +532,11 @@ class MeshWebRtcEngine(
                 override fun onSetSuccess() {
                     flushPendingIce(pc)
                     pc.createAnswer(object : SimpleSdpObserver() {
-                        override fun onCreateSuccess(ans: SessionDescription?) {
-                            if (ans == null) return
-                            pc.setLocalDescription(SimpleSdpObserver(), ans)
+                        override fun onCreateSuccess(sdp: SessionDescription?) {
+                            if (sdp == null) return
+                            pc.setLocalDescription(SimpleSdpObserver(), sdp)
                             _state.value = _state.value.copy(
-                                localSdpExport = "ANSWER|${ans.description}",
+                                localSdpExport = "ANSWER|${sdp.description}",
                                 lastStatusNote = "Sent WebRTC answer — completing direct P2P handshake…"
                             )
                             emitSignal(
@@ -545,7 +545,7 @@ class MeshWebRtcEngine(
                                 toPeerId = offer.fromPeerId,
                                 targetIp = _state.value.remoteIpHint,
                                 isVideo = offer.isVideo,
-                                payload = ans.description
+                                payload = sdp.description
                             )
                         }
 
@@ -1078,9 +1078,9 @@ class MeshWebRtcEngine(
     }
 
     private open class SimpleSdpObserver : SdpObserver {
-        override fun onCreateSuccess(p0: SessionDescription?) = Unit
+        override fun onCreateSuccess(sdp: SessionDescription?) = Unit
         override fun onSetSuccess() = Unit
-        override fun onCreateFailure(p0: String?) = Unit
-        override fun onSetFailure(p0: String?) = Unit
+        override fun onCreateFailure(error: String?) = Unit
+        override fun onSetFailure(error: String?) = Unit
     }
 }

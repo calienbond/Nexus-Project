@@ -101,6 +101,50 @@ class MeshWatchdogAndAgentTest {
     }
 
     @Test
+    fun agentActionBridgeParsesCodeNavUrlPersistAndRejectsUnsafeTargets() {
+        val reply = """
+            [NEXUS_WRITE_CODE: web/app.html | <h1>Hello Nexus</h1>]
+            [NEXUS_WRITE_CODE: ../evil.dex | nope]
+            [NEXUS_NAVIGATE: horizon]
+            [NEXUS_OPEN_URL: https://example.org/docs | Open spec]
+            [NEXUS_OPEN_URL: javascript:alert(1) | bad]
+            [NEXUS_PERSIST: Horizon Note | Keep Var(omega)>0 and ∅ open]
+        """.trimIndent()
+
+        val parsed = AgentActionBridge.parseActions(reply)
+        assertEquals(4, parsed.size)
+        assertTrue(parsed[0] is ParsedAgentAction.WriteCodeFile)
+        assertTrue(parsed[1] is ParsedAgentAction.NavigateApp)
+        assertTrue(parsed[2] is ParsedAgentAction.OpenInternetUrl)
+        assertTrue(parsed[3] is ParsedAgentAction.PersistState)
+
+        // Path & URL guards
+        assertEquals(null, AgentActionBridge.sanitizeWorkspacePath("/etc/passwd"))
+        assertEquals(null, AgentActionBridge.sanitizeWorkspacePath("lib/evil.so"))
+        assertEquals(null, AgentActionBridge.validateInternetUrl("file:///data/local/tmp"))
+        assertEquals("http://127.0.0.1:8080/health", AgentActionBridge.validateInternetUrl("http://127.0.0.1:8080/health"))
+
+        val airGapDirective = AgentActionBridge.buildCapabilityDirective(
+            role = ModelRole.REASONING,
+            profile = RolePermissionProfile(ModelRole.REASONING.key),
+            airGapped = true
+        )
+        assertTrue(airGapDirective.contains("AIR-GAP ON"))
+        assertTrue(airGapDirective.contains("NEXUS_WRITE_CODE"))
+        assertTrue(airGapDirective.contains("NEXUS_NAVIGATE"))
+        assertTrue(airGapDirective.contains("NEXUS_OPEN_URL"))
+        assertTrue(airGapDirective.contains("NEXUS_PERSIST"))
+
+        val brief = UpgradeOverseerEngine.buildOverseerPostureBrief(
+            airGapped = false,
+            grantedCapabilities = AgentCapability.entries.size,
+            totalCapabilities = AgentCapability.entries.size
+        )
+        assertTrue(brief.contains("OFFLINE-FIRST"))
+        assertTrue(brief.contains("Forge code"))
+    }
+
+    @Test
     fun agentActionBridgeMatchesEngramsCaseInsensitive() {
         val list = listOf(
             EngramEntity(

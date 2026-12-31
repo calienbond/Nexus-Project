@@ -251,7 +251,8 @@ fun NexusGlobePane(
                         LiveTerrainMapCanvas(
                             hardwareTelemetry = hardwareTelemetry,
                             meshState = meshState,
-                            pulsePhase = pulsePhase
+                            pulsePhase = pulsePhase,
+                            airGapped = ecosystemBundle.airGapState.airGap.airGapped
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             OutlinedButton(

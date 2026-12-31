@@ -341,9 +341,7 @@ class MicArrayBeamformerEngine(
         )
     }
 
-    fun hasMicPermission(): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
+    fun hasMicPermission(): Boolean = AudioInputProbe.hasMicPermission(context)
 
     @SuppressLint("MissingPermission")
     fun start() {
@@ -368,53 +366,52 @@ class MicArrayBeamformerEngine(
             var chosenRate = 16_000
 
             try {
-                // Attempt stereo first for genuine delay-and-sum array processing
+                // Attempt stereo first for genuine delay-and-sum array processing, then mono fallbacks.
                 val attempts = listOf(
-                    Triple(16_000, AudioFormat.CHANNEL_IN_STEREO, true),
-                    Triple(48_000, AudioFormat.CHANNEL_IN_STEREO, true),
-                    Triple(16_000, AudioFormat.CHANNEL_IN_MONO, false)
+                    AudioCaptureAttempt(16_000, AudioFormat.CHANNEL_IN_STEREO, true),
+                    AudioCaptureAttempt(48_000, AudioFormat.CHANNEL_IN_STEREO, true),
+                    AudioCaptureAttempt(16_000, AudioFormat.CHANNEL_IN_MONO, false),
+                    AudioCaptureAttempt(44_100, AudioFormat.CHANNEL_IN_MONO, false),
+                    AudioCaptureAttempt(48_000, AudioFormat.CHANNEL_IN_MONO, false)
                 )
-                for ((rate, channelCfg, stereoFlag) in attempts) {
-                    val minBuf = AudioRecord.getMinBufferSize(rate, channelCfg, AudioFormat.ENCODING_PCM_16BIT)
-                    if (minBuf <= 0) continue
-                    val candidate = runCatching {
-                        AudioRecord(
-                            MediaRecorder.AudioSource.UNPROCESSED,
-                            rate,
-                            channelCfg,
-                            AudioFormat.ENCODING_PCM_16BIT,
-                            max(minBuf * 2, 2048)
+                val opened = AudioInputProbe.openFirstAvailable(
+                    context = context,
+                    attempts = attempts,
+                    preferRaw = true,
+                    minBufferFloorBytes = 2048
+                )
+                when (opened) {
+                    is AudioOpenResult.Failed -> {
+                        _state.value = _state.value.copy(
+                            isRunning = false,
+                            arrayMode = if (opened.permissionDenied) {
+                                BeamformerArrayMode.PERMISSION_DENIED
+                            } else {
+                                BeamformerArrayMode.STANDBY
+                            },
+                            lastNote = opened.reason
                         )
-                    }.getOrNull()?.takeIf { it.state == AudioRecord.STATE_INITIALIZED }
-                        ?: runCatching {
-                            AudioRecord(
-                                MediaRecorder.AudioSource.MIC,
-                                rate,
-                                channelCfg,
-                                AudioFormat.ENCODING_PCM_16BIT,
-                                max(minBuf * 2, 2048)
-                            )
-                        }.getOrNull()?.takeIf { it.state == AudioRecord.STATE_INITIALIZED }
-                    if (candidate != null) {
-                        recorder = candidate
-                        chosenRate = rate
-                        isStereo = stereoFlag
-                        break
+                        running = false
+                        return@thread
                     }
-                }
-
-                if (recorder == null) {
-                    _state.value = _state.value.copy(
-                        isRunning = false,
-                        arrayMode = BeamformerArrayMode.STANDBY,
-                        lastNote = "AudioRecord unavailable on this device."
-                    )
-                    running = false
-                    return@thread
+                    is AudioOpenResult.Ready -> {
+                        recorder = opened.recorder
+                        chosenRate = opened.sampleRateHz
+                        isStereo = opened.isStereo
+                    }
                 }
 
                 activeRecorder = recorder
                 recorder.startRecording()
+                if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    _state.value = _state.value.copy(
+                        isRunning = false,
+                        arrayMode = BeamformerArrayMode.STANDBY,
+                        lastNote = "Microphone busy or unavailable — AudioRecord failed to start."
+                    )
+                    running = false
+                    return@thread
+                }
                 val mode = if (isStereo) BeamformerArrayMode.STEREO_ARRAY else BeamformerArrayMode.SINGLE_MIC_FALLBACK
                 _state.value = _state.value.copy(
                     isRunning = true,

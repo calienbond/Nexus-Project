@@ -19,7 +19,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
-            LocalForgeTheme(darkTheme = darkTheme) {
+            val uiManifest by viewModel.uiManifest.collectAsStateWithLifecycle()
+            LocalForgeTheme(darkTheme = darkTheme, uiManifest = uiManifest) {
                 LocalForgeApp(viewModel = viewModel)
             }
         }

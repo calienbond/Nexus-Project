@@ -78,8 +78,8 @@ android {
     applicationId = "com.aistudio.localforge.qxmvpk"
     minSdk = 26
     targetSdk = 37
-    versionCode = 16
-    versionName = "11.2.4"
+    versionCode = 18
+    versionName = "18.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -104,8 +104,10 @@ android {
 
   buildTypes {
     release {
+      val enableR8 = project.findProperty("nexus.r8")?.toString()?.equals("true", ignoreCase = true) == true
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = enableR8
+      isShrinkResources = enableR8
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

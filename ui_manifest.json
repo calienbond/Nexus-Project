@@ -1,0 +1,22 @@
+{
+  "schema": "nexus.ui_manifest.v1",
+  "themeMode": "dark",
+  "accentPreset": "default",
+  "cornerRadiusDp": 14,
+  "fontScale": 1.0,
+  "densityMode": "balanced",
+  "statusBanner": "",
+  "updatedAtMs": 0,
+  "updatedBy": "seed",
+  "screenInventory": [
+    "TopBar: app title + engine pill + Command Terminal (>_) + Command Deck + Export + Mirror + Theme",
+    "BottomNav/Rail: Router Chat | App Forge | Engrams | GGUF Vault + Comms pill",
+    "Router Chat: Ctx/∞/BB∞ quick strip, voice strip, message stream, routing chips, 2-row composer",
+    "Mirror Mode: calm 2-way voice/photo/video companion + Overseer link",
+    "App Forge: local workspace files, static HTML preview, project export, AI Coder",
+    "Engrams: memory timeline, NCM manifold, Harmony Frequency Synth",
+    "GGUF Vault: local .gguf import, catalog download, RAM pin/unpin",
+    "Command Deck (8 tabs): Hub (+ Horizon Nexi, Calien Sync, ∅ State, Possibility Forks) | Ring Mesh | Comms | Globe (offline-first map) | Resonance | Photo Lab | Math | Voice",
+    "Command Terminal (>_): app-private/Forge/SAF-granted file access, app & network commands, live ui_manifest.json editor"
+  ]
+}
