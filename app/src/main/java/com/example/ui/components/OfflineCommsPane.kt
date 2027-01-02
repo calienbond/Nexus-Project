@@ -29,10 +29,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -280,9 +282,21 @@ fun OfflineCommsPane(
             }
         }
 
-        AnimatedVisibility(visible = showPinnedLinkControls) {
+        @Composable
+        fun PinnedLinkControlsBody(scrollableCap: Boolean) {
+            val baseMod = if (scrollableCap) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 6.dp)
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            }
             Column(
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                modifier = baseMod.testTag("comms_pinned_controls_drawer"),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 NexusMicListenerCard(
@@ -324,6 +338,14 @@ fun OfflineCommsPane(
             }
         }
 
+        fun LazyListScope.addPinnedLinkControlsIfOpen() {
+            if (showPinnedLinkControls) {
+                item(key = "comms_pinned_link_controls") {
+                    PinnedLinkControlsBody(scrollableCap = false)
+                }
+            }
+        }
+
         Spacer(Modifier.height(6.dp))
 
         // Single-row horizontally scrollable sub-tabs for clean click targets and max vertical scroll space
@@ -347,10 +369,11 @@ fun OfflineCommsPane(
 
         when (CommsSubTab.entries[subTabIdx]) {
             CommsSubTab.NEARBY -> LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("comms_nearby_scroll"),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                addPinnedLinkControlsIfOpen()
                 // Customizable Banner + Avatar Profile Card (all fields optional)
                 item {
                     BannerProfileCard(
@@ -674,6 +697,9 @@ fun OfflineCommsPane(
             }
 
             CommsSubTab.CHAT -> Column(modifier = Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                AnimatedVisibility(visible = showPinnedLinkControls) {
+                    PinnedLinkControlsBody(scrollableCap = true)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -908,10 +934,11 @@ fun OfflineCommsPane(
             }
 
             CommsSubTab.P2P_VIDEO -> LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("comms_video_scroll"),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                addPinnedLinkControlsIfOpen()
                 item {
                     val primaryPeer = neighborPeers.firstOrNull()
                     val fallbackMeshPeer = meshState.peers.firstOrNull()
@@ -1056,10 +1083,11 @@ fun OfflineCommsPane(
             }
 
             CommsSubTab.AI_PARTNERS -> LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("comms_ai_scroll"),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                addPinnedLinkControlsIfOpen()
                 item {
                     val ecoSummary = remember(
                         meshState.isLanMeshRunning,
@@ -1156,10 +1184,11 @@ fun OfflineCommsPane(
             }
 
             CommsSubTab.RADIO -> LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("comms_radio_scroll"),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                addPinnedLinkControlsIfOpen()
                 item {
                     PirateRadioCard(
                         state = ecosystemBundle.pirateRadioState,
@@ -1181,10 +1210,11 @@ fun OfflineCommsPane(
             }
 
             CommsSubTab.PLAN -> LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().testTag("comms_plan_scroll"),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                addPinnedLinkControlsIfOpen()
                 // Compact Watchdog Strip inside Plan & Updates
                 item {
                     Surface(

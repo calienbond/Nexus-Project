@@ -30,11 +30,17 @@ data class StagedMeshFile(
     val sha256Short: String,
     val kind: MeshFileKind,
     val summary: String,
-    val addedAtMs: Long = System.currentTimeMillis()
+    val addedAtMs: Long = System.currentTimeMillis(),
+    val sourcePeerId: String = "local",
+    val remoteDownloadUrl: String? = null,
+    val isRemoteManifestOnly: Boolean = false
 )
 
 data class UniversalFileMeshState(
     val files: List<StagedMeshFile> = emptyList(),
+    val autoSync7sEnabled: Boolean = true,
+    val lastSyncMs: Long = 0L,
+    val syncTickCount: Int = 0,
     val lastAction: String = "Drop any .gguf, mmproj, split shard, .safetensors, .onnx, .nxgene, JSON, MD, TXT, CSV, PDF, or binary into the mesh."
 )
 
@@ -47,6 +53,8 @@ object UniversalFileMeshEngine {
 
     private const val STORE_NAME = "universal_file_mesh_v1.json"
     private const val STAGING_DIR = "universal_file_mesh"
+    const val MESH_FRAME_PREFIX = "NXMESH1|"
+    const val AUTO_SYNC_INTERVAL_MS = 7_000L
 
     fun stagingDir(context: Context): File = File(context.filesDir, STAGING_DIR).apply { mkdirs() }
 
@@ -152,9 +160,61 @@ object UniversalFileMeshEngine {
         true
     }.getOrDefault(false)
 
+    /** Encodes a compact CRC32-checked `NXMESH1|` file manifest frame for 7s LAN auto-sync. */
+    fun encodeMeshManifestFrame(
+        entry: StagedMeshFile,
+        originAnonId: String,
+        hostPort: Int = DigitalGuidestonesEngine.PORTAL_PORT
+    ): String {
+        val safeName = entry.fileName.replace("|", "_").replace("\n", "").take(64)
+        val safeOrigin = originAnonId.replace("|", "").take(20)
+        val payload = "$MESH_FRAME_PREFIX$safeOrigin|${entry.sha256Short}|${entry.kind.name}|${entry.sizeBytes}|$hostPort|$safeName"
+        val crc = java.util.zip.CRC32().apply { update(payload.toByteArray(Charsets.UTF_8)) }.value.toString(16)
+        return "$payload|$crc"
+    }
+
+    /** Decodes and verifies a peer `NXMESH1|` manifest frame into a beside-local [StagedMeshFile]. */
+    fun decodeMeshManifestFrame(
+        rawFrame: String,
+        senderIp: String,
+        selfAnonId: String
+    ): StagedMeshFile? {
+        val trimmed = rawFrame.trim()
+        if (!trimmed.startsWith(MESH_FRAME_PREFIX)) return null
+        val parts = trimmed.split('|')
+        if (parts.size < 8) return null
+        val crcReceived = parts.last()
+        val body = parts.dropLast(1).joinToString("|")
+        val crcExpected = java.util.zip.CRC32().apply { update(body.toByteArray(Charsets.UTF_8)) }.value.toString(16)
+        if (!crcReceived.equals(crcExpected, ignoreCase = true)) return null
+        val origin = parts[1].trim()
+        if (origin.isBlank() || origin == selfAnonId) return null
+        if (MeshPrivacyGuard.findPersonalInfoViolations(body).isNotEmpty()) return null
+        val sha = parts[2].trim().take(16)
+        val kind = runCatching { MeshFileKind.valueOf(parts[3].trim()) }.getOrDefault(MeshFileKind.MEDIA_OR_BINARY)
+        val size = parts[4].toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        val port = parts[5].toIntOrNull()?.takeIf { it in 1024..65535 } ?: DigitalGuidestonesEngine.PORTAL_PORT
+        val name = parts[6].trim().ifBlank { "peer_$sha.bin" }
+        val url = if (senderIp.isNotBlank() && senderIp != "LAN") "http://$senderIp:$port/mesh/$sha" else null
+        return StagedMeshFile(
+            fileName = name,
+            localPath = "",
+            sizeBytes = size,
+            sha256Short = sha,
+            kind = kind,
+            summary = "Peer mesh file from $origin (${formatMeshSize(size)})" + (if (url != null) " · pull via Wi-Fi" else ""),
+            sourcePeerId = origin,
+            remoteDownloadUrl = url,
+            isRemoteManifestOnly = true
+        )
+    }
+
     fun toJson(state: UniversalFileMeshState): String {
         val root = JSONObject()
         root.put("lastAction", state.lastAction)
+        root.put("autoSync7sEnabled", state.autoSync7sEnabled)
+        root.put("lastSyncMs", state.lastSyncMs)
+        root.put("syncTickCount", state.syncTickCount)
         val arr = JSONArray()
         state.files.forEach { f ->
             arr.put(
@@ -167,6 +227,9 @@ object UniversalFileMeshEngine {
                     put("kind", f.kind.name)
                     put("summary", f.summary)
                     put("addedAtMs", f.addedAtMs)
+                    put("sourcePeerId", f.sourcePeerId)
+                    put("remoteDownloadUrl", f.remoteDownloadUrl ?: "")
+                    put("isRemoteManifestOnly", f.isRemoteManifestOnly)
                 }
             )
         }
@@ -190,13 +253,19 @@ object UniversalFileMeshEngine {
                         kind = runCatching { MeshFileKind.valueOf(o.optString("kind")) }
                             .getOrDefault(MeshFileKind.MEDIA_OR_BINARY),
                         summary = o.optString("summary", ""),
-                        addedAtMs = o.optLong("addedAtMs", 0L)
+                        addedAtMs = o.optLong("addedAtMs", 0L),
+                        sourcePeerId = o.optString("sourcePeerId", "local"),
+                        remoteDownloadUrl = o.optString("remoteDownloadUrl", "").ifBlank { null },
+                        isRemoteManifestOnly = o.optBoolean("isRemoteManifestOnly", false)
                     )
                 )
             }
         }
         return UniversalFileMeshState(
             files = list,
+            autoSync7sEnabled = root.optBoolean("autoSync7sEnabled", true),
+            lastSyncMs = root.optLong("lastSyncMs", 0L),
+            syncTickCount = root.optInt("syncTickCount", 0),
             lastAction = root.optString("lastAction", UniversalFileMeshState().lastAction)
         )
     }

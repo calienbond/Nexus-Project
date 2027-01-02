@@ -451,7 +451,8 @@ class OfflineMeshEngine(
         onDonglePeerHandshake: (peerId: String, label: String, senderIp: String) -> Unit = { _, _, _ -> },
         onGibberLinkFrame: (frame: GibberLinkProtocol.Frame, senderIp: String) -> Unit = { _, _ -> },
         onCalienFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> },
-        onGeneFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> }
+        onGeneFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> },
+        onFileMeshFrame: (rawFrame: String, senderIp: String) -> Unit = { _, _ -> }
     ) {
         if (rxRunning) return
         rxRunning = true
@@ -530,6 +531,10 @@ class OfflineMeshEngine(
                     }
                     if (raw.startsWith(NexusGeneEngine.SIGNED_PREFIX)) {
                         onGeneFrame(raw, senderIp)
+                        continue
+                    }
+                    if (raw.startsWith(UniversalFileMeshEngine.MESH_FRAME_PREFIX)) {
+                        onFileMeshFrame(raw, senderIp)
                         continue
                     }
                     val pkt = decodePacketJson(raw, MeshTransport.LAN_UDP.label, sharedPassphrase) ?: continue
@@ -810,6 +815,25 @@ class OfflineMeshEngine(
                     recentPulses = (listOf(txPulse) + cur.recentPulses).take(16),
                     packetsSent = cur.packetsSent + 1,
                     lastPacketNote = "TX opt-in NXGENE1|S| :$udpPort"
+                )
+            }
+            onComplete(ok)
+        }
+    }
+
+    /** Broadcasts a CRC32-checked `NXMESH1|` file manifest frame over UDP :47470 (used by 7s auto-sync). */
+    fun sendFileMeshFrame(rawFrame: String, onComplete: (Boolean) -> Unit = {}) {
+        if (!rawFrame.startsWith(UniversalFileMeshEngine.MESH_FRAME_PREFIX)) {
+            onComplete(false)
+            return
+        }
+        thread(start = true, isDaemon = true, name = "NexusFileMeshTx") {
+            val ok = trySendRawBlocking(rawFrame)
+            if (ok) {
+                val cur = _state.value
+                _state.value = cur.copy(
+                    packetsSent = cur.packetsSent + 1,
+                    lastPacketNote = "TX NXMESH1| sync :$udpPort"
                 )
             }
             onComplete(ok)

@@ -41,6 +41,40 @@ interface TerminalHostBridge {
     fun recordGeneTrial(geneId: String, outcome: GeneOutcome): String = "Gene store not attached."
     fun spliceGene(parentId: String, newId: String, trigger: String, surface: String, precondition: String, actionOp: String): String = "Gene store not attached."
     fun paidPinAuditSummary(): String = NexusGeneEngine.auditFreeSubstrate(currentGenes(), isAirGapped()).summary
+    fun autoTuneSummary(): String = "Auto-Tuner bridge not attached."
+    fun runAutoTuneAll(): String = "Auto-Tuner bridge not attached."
+    fun runBenchmark(query: String = ""): String = "Benchmark bridge not attached."
+    fun setOverseerAutoSample(enabled: Boolean): String = "Overseer auto-sample bridge not attached."
+    fun setOverseerSampleInterval(seconds: Int): String = "Overseer auto-sample bridge not attached."
+    fun meshFilesSummary(): String = "File mesh bridge not attached."
+    fun triggerMeshFilesSync(): String = "File mesh bridge not attached."
+    fun setMeshFilesAutoSync7s(enabled: Boolean): String = "File mesh bridge not attached."
+    fun shardsSummary(): String = "Shard merger bridge not attached."
+    fun mergeShardByBase(baseQuery: String): String = "Shard merger bridge not attached."
+    fun inspectGgufSummary(query: String): String = modelsSummary()
+    fun wifiApkShareStatus(): String = "Wi-Fi APK share bridge not attached."
+    fun setPortalServerRunning(running: Boolean): String = "Portal bridge not attached."
+    // Direct SAF Phone Folder access (zero broad storage permissions)
+    fun phoneListSummary(query: String = ""): String = grantedPhoneFolderSummary()
+    fun phoneReadText(nameQuery: String): String = "Phone folder bridge not attached."
+    fun phoneWriteText(fileName: String, content: String): String = "Phone folder bridge not attached."
+    fun triggerPhoneFolderPicker(): String = "Open Command Deck → Hub to grant a phone folder."
+    // Direct GGUF lifecycle access
+    fun loadGgufByQuery(query: String): String = "GGUF load bridge not attached."
+    fun unloadGgufEngine(): String = "GGUF unload bridge not attached."
+    fun assignGgufRole(query: String, roleName: String): String = "GGUF role bridge not attached."
+    // Direct Overseer control
+    fun overseerStatusSummary(): String = autoTuneSummary()
+    fun sampleOverseerNow(): String = "Overseer sample bridge not attached."
+    fun applyOverseerNow(): String = "Overseer apply bridge not attached."
+    fun rollbackOverseerNow(): String = "Overseer rollback bridge not attached."
+    // Direct Freewifi Auto-Hone, Auto-Connect & Setup
+    fun wifiAutoHoneStatus(): String = wifiApkShareStatus()
+    fun runWifiAutoHoneNow(): String = "Freewifi auto-hone bridge not attached."
+    fun setWifiAutoHone(enabled: Boolean): String = "Freewifi auto-hone bridge not attached."
+    fun setWifiAutoConnect(enabled: Boolean): String = "Freewifi auto-connect bridge not attached."
+    fun setWifiBroadcast(enabled: Boolean): String = "Freewifi broadcast bridge not attached."
+    fun setupFreeWifiNow(): String = "Freewifi setup bridge not attached."
 }
 
 /**
@@ -87,6 +121,14 @@ object NexusCommandTerminalEngine {
                     appendLine("         Prefix path with forge/ to target active Forge workspace.")
                     appendLine("UI Live: ui show | ui json | ui set <theme|accent|corners|fontScale|density|banner> <val> | ui reset")
                     appendLine("Genes:   gene list | gene show <id> | gene win|fail|revert <id> | gene splice <parent> <id> <trig> | <surf> | <pre> | <op> | gene export <id>")
+                    appendLine("Phone:   phone status | ls | find <q> | cat <name> | write <name> <text> | pick")
+                    appendLine("GGUF:    gguf list | inspect <name> | bench [name] | load <name> | unload | role <name> <MAIN|CODER|REASONING> | tune")
+                    appendLine("Overseer:overseer status | sample | auto on|off | interval <sec> | apply | rollback | run <cmd>")
+                    appendLine("Freewifi:wifi status | hone | autohone on|off | autoconnect on|off | broadcast on|off | setup")
+                    appendLine("AutoTune:autotune show | all | bench [model] | auto on|off | interval <sec>")
+                    appendLine("FileMesh:meshfiles list | sync | autosync on|off | shards | merge <base>")
+                    appendLine("WiFi APK:share status | start | stop   (alias: wifiapk)")
+                    appendLine("Pipeline:run <cmd1>; <cmd2>; <cmd3>   (alias: pipe)")
                     appendLine("Audit:   paid-audit")
                     appendLine("App:     status | models | engrams | bb | persist <title> | <note> | nav <tab> | ctx on|off | airgap on|off")
                     appendLine("Horizon: calien | sync | fork-compare")
@@ -143,6 +185,14 @@ object NexusCommandTerminalEngine {
             }
             "ui" -> handleUiCommand(args, host)
             "gene", "genes" -> handleGeneCommand(args, host)
+            "autotune", "tune" -> handleAutoTuneCommand(args, host)
+            "meshfiles", "filemesh" -> handleMeshFilesCommand(args, host)
+            "phone" -> handlePhoneCommand(args, host)
+            "overseer" -> handleOverseerCommand(args, host)
+            "wifi", "freewifi" -> handleWifiCommand(args, host)
+            "gguf" -> handleGgufCommand(args, host)
+            "share", "wifiapk" -> handleShareCommand(args, host)
+            "run", "pipe" -> handlePipelineCommand(args, host)
             "paid-audit", "free-audit" -> TerminalOutput(host.paidPinAuditSummary())
             else -> TerminalOutput("Unknown command '$cmd'. Type 'help' for available commands.")
         }
@@ -318,5 +368,179 @@ object NexusCommandTerminalEngine {
             }
             else -> TerminalOutput("Usage: gene list | show <id> | win|fail|revert <id> | splice ... | export <id>")
         }
+    }
+
+    private fun handleAutoTuneCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        val sub = args.substringBefore(' ').lowercase()
+        val rest = args.substringAfter(' ', "").trim()
+        return when (sub) {
+            "", "show", "status" -> TerminalOutput(host.autoTuneSummary())
+            "all" -> TerminalOutput(host.runAutoTuneAll())
+            "bench", "benchmark" -> TerminalOutput(host.runBenchmark(rest))
+            "auto" -> when (rest.lowercase()) {
+                "on", "true", "1" -> TerminalOutput(host.setOverseerAutoSample(true))
+                "off", "false", "0" -> TerminalOutput(host.setOverseerAutoSample(false))
+                else -> TerminalOutput("Usage: autotune auto on | off")
+            }
+            "interval" -> {
+                val sec = rest.toIntOrNull()
+                if (sec == null) TerminalOutput("Usage: autotune interval <seconds 10-300>")
+                else TerminalOutput(host.setOverseerSampleInterval(sec))
+            }
+            else -> TerminalOutput("Usage: autotune show | all | bench [name] | auto on|off | interval <sec>")
+        }
+    }
+
+    private fun handleMeshFilesCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        val sub = args.substringBefore(' ').lowercase()
+        val rest = args.substringAfter(' ', "").trim()
+        return when (sub) {
+            "", "list", "status" -> TerminalOutput(host.meshFilesSummary())
+            "sync", "syncnow" -> TerminalOutput(host.triggerMeshFilesSync())
+            "autosync" -> when (rest.lowercase()) {
+                "on", "true", "1" -> TerminalOutput(host.setMeshFilesAutoSync7s(true))
+                "off", "false", "0" -> TerminalOutput(host.setMeshFilesAutoSync7s(false))
+                else -> TerminalOutput("Usage: meshfiles autosync on | off")
+            }
+            "shards" -> TerminalOutput(host.shardsSummary())
+            "merge" -> {
+                if (rest.isBlank()) TerminalOutput("Usage: meshfiles merge <shard-base-name>")
+                else TerminalOutput(host.mergeShardByBase(rest))
+            }
+            else -> TerminalOutput("Usage: meshfiles list | sync | autosync on|off | shards | merge <base>")
+        }
+    }
+
+    private fun handleGgufCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        val sub = args.substringBefore(' ').lowercase()
+        val rest = args.substringAfter(' ', "").trim()
+        return when (sub) {
+            "", "list" -> TerminalOutput(host.modelsSummary())
+            "inspect" -> {
+                if (rest.isBlank()) TerminalOutput("Usage: gguf inspect <model-name>")
+                else TerminalOutput(host.inspectGgufSummary(rest))
+            }
+            "bench", "benchmark" -> TerminalOutput(host.runBenchmark(rest))
+            "load" -> {
+                if (rest.isBlank()) TerminalOutput("Usage: gguf load <model-name>")
+                else TerminalOutput(host.loadGgufByQuery(rest))
+            }
+            "unload" -> TerminalOutput(host.unloadGgufEngine())
+            "role" -> {
+                val parts = rest.split(' ').filter { it.isNotBlank() }
+                if (parts.size < 2) TerminalOutput("Usage: gguf role <model-name> <MAIN|CODER|REASONING>")
+                else {
+                    val role = parts.last()
+                    val query = parts.dropLast(1).joinToString(" ")
+                    TerminalOutput(host.assignGgufRole(query, role))
+                }
+            }
+            "tune", "autotune" -> TerminalOutput(host.runAutoTuneAll())
+            else -> TerminalOutput("Usage: gguf list | inspect <name> | bench [name] | load <name> | unload | role <name> <ROLE> | tune")
+        }
+    }
+
+    private fun handlePhoneCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        val sub = args.substringBefore(' ').lowercase()
+        val rest = args.substringAfter(' ', "").trim()
+        return when (sub) {
+            "", "status" -> TerminalOutput(host.grantedPhoneFolderSummary())
+            "ls", "dir" -> TerminalOutput(host.phoneListSummary(rest))
+            "find" -> TerminalOutput(host.phoneListSummary(rest))
+            "cat", "read" -> {
+                if (rest.isBlank()) TerminalOutput("Usage: phone cat <filename>")
+                else TerminalOutput(host.phoneReadText(rest))
+            }
+            "write" -> {
+                val fileName = rest.substringBefore(' ').trim()
+                val content = rest.substringAfter(' ', "")
+                if (fileName.isBlank() || content.isEmpty()) TerminalOutput("Usage: phone write <filename> <text>")
+                else TerminalOutput(host.phoneWriteText(fileName, content))
+            }
+            "pick", "grant" -> TerminalOutput(host.triggerPhoneFolderPicker())
+            else -> TerminalOutput("Usage: phone status | ls | find <q> | cat <name> | write <name> <text> | pick")
+        }
+    }
+
+    private fun handleOverseerCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        val sub = args.substringBefore(' ').lowercase()
+        val rest = args.substringAfter(' ', "").trim()
+        return when (sub) {
+            "", "status", "show" -> TerminalOutput(host.overseerStatusSummary())
+            "sample", "observe" -> TerminalOutput(host.sampleOverseerNow())
+            "auto" -> when (rest.lowercase()) {
+                "on", "true", "1" -> TerminalOutput(host.setOverseerAutoSample(true))
+                "off", "false", "0" -> TerminalOutput(host.setOverseerAutoSample(false))
+                else -> TerminalOutput("Usage: overseer auto on | off")
+            }
+            "interval" -> {
+                val sec = rest.toIntOrNull()
+                if (sec == null) TerminalOutput("Usage: overseer interval <10..300>")
+                else TerminalOutput(host.setOverseerSampleInterval(sec))
+            }
+            "apply" -> TerminalOutput(host.applyOverseerNow())
+            "rollback", "revert" -> TerminalOutput(host.rollbackOverseerNow())
+            "run", "exec" -> {
+                if (rest.isBlank()) TerminalOutput("Usage: overseer run <command>")
+                else execute(rest, host)
+            }
+            else -> TerminalOutput("Usage: overseer status | sample | auto on|off | interval <sec> | apply | rollback | run <cmd>")
+        }
+    }
+
+    private fun handleWifiCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        val sub = args.substringBefore(' ').lowercase()
+        val rest = args.substringAfter(' ', "").trim()
+        return when (sub) {
+            "", "status", "show" -> TerminalOutput(host.wifiAutoHoneStatus())
+            "hone", "scan" -> TerminalOutput(host.runWifiAutoHoneNow())
+            "autohone" -> when (rest.lowercase()) {
+                "on", "true", "1" -> TerminalOutput(host.setWifiAutoHone(true))
+                "off", "false", "0" -> TerminalOutput(host.setWifiAutoHone(false))
+                else -> TerminalOutput("Usage: wifi autohone on | off")
+            }
+            "autoconnect" -> when (rest.lowercase()) {
+                "on", "true", "1" -> TerminalOutput(host.setWifiAutoConnect(true))
+                "off", "false", "0" -> TerminalOutput(host.setWifiAutoConnect(false))
+                else -> TerminalOutput("Usage: wifi autoconnect on | off")
+            }
+            "broadcast" -> when (rest.lowercase()) {
+                "on", "true", "1" -> TerminalOutput(host.setWifiBroadcast(true))
+                "off", "false", "0" -> TerminalOutput(host.setWifiBroadcast(false))
+                else -> TerminalOutput("Usage: wifi broadcast on | off")
+            }
+            "setup", "init" -> TerminalOutput(host.setupFreeWifiNow())
+            else -> TerminalOutput("Usage: wifi status | hone | autohone on|off | autoconnect on|off | broadcast on|off | setup")
+        }
+    }
+
+    private fun handleShareCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        return when (args.lowercase()) {
+            "", "status" -> TerminalOutput(host.wifiApkShareStatus())
+            "start", "on" -> TerminalOutput(host.setPortalServerRunning(true))
+            "stop", "off" -> TerminalOutput(host.setPortalServerRunning(false))
+            else -> TerminalOutput("Usage: share status | start | stop")
+        }
+    }
+
+    private fun handlePipelineCommand(args: String, host: TerminalHostBridge): TerminalOutput {
+        val steps = args.split(';').map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+        if (steps.isEmpty()) {
+            return TerminalOutput("Usage: run <cmd1>; <cmd2>; ... (max 8 steps)")
+        }
+        val sb = StringBuilder()
+        var cleared = false
+        steps.forEachIndexed { idx, step ->
+            val firstWord = step.substringBefore(' ').lowercase()
+            if (firstWord == "run" || firstWord == "pipe") {
+                sb.appendLine("[${idx + 1}/${steps.size}] Skipped nested pipeline '$step'.")
+                return@forEachIndexed
+            }
+            val out = execute(step, host)
+            if (out.clearHistory) cleared = true
+            sb.appendLine("[${idx + 1}/${steps.size}] > $step")
+            if (out.text.isNotBlank()) sb.appendLine(out.text)
+        }
+        return TerminalOutput(sb.toString().trimEnd(), clearHistory = cleared)
     }
 }

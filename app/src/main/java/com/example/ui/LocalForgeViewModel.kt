@@ -186,7 +186,13 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
         com.example.engine.NexusPersistentStateStore.loadGradiencePrefs(application)
     )
     val gradienceState: StateFlow<com.example.engine.ConceptualGradienceState> = _gradienceState.asStateFlow()
-    private val localBrowserPortalServer = com.example.engine.LocalBrowserPortalServer {
+    private val vaultAndBenchmarkDelegate = VaultAndBenchmarkDelegate()
+    private val fileMeshAndPortalDelegate = FileMeshAndPortalDelegate()
+    private val localBrowserPortalServer = com.example.engine.LocalBrowserPortalServer(
+        apkFileProvider = { fileMeshAndPortalDelegate.hostApkFile(application) },
+        meshFileResolver = { sha -> fileMeshAndPortalDelegate.findLocalBySha(sha) },
+        stagedMeshListProvider = { fileMeshAndPortalDelegate.state.value.files }
+    ) {
         val snap = com.example.engine.ConnectivityFabricEngine.evaluate(
             com.example.engine.ConnectivityFabricInput(
                 lan47470Running = meshState.value.isLanMeshRunning,
@@ -379,6 +385,8 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _freeBeingState = MutableStateFlow(com.example.engine.FreeBeingOverseerState())
     val freeBeingState: StateFlow<com.example.engine.FreeBeingOverseerState> = _freeBeingState.asStateFlow()
+    private val _freeWifiAutoHone = MutableStateFlow(com.example.engine.FreeWifiAutoHoneState())
+    val freeWifiAutoHone: StateFlow<com.example.engine.FreeWifiAutoHoneState> = _freeWifiAutoHone.asStateFlow()
     private val incomingChunkBytes = java.util.concurrent.ConcurrentHashMap<Int, ByteArray>()
 
     private val _pirateRadioState = MutableStateFlow(com.example.engine.PirateRadioState())
@@ -492,9 +500,10 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     val terminalHistory: StateFlow<List<String>> = terminalAndUiDelegate.terminalHistory
     val lastUniversalPlan: StateFlow<com.example.engine.UniversalAutoTunePlan?> = engineManager.lastUniversalPlan
     val lastLoadedRungLabel: StateFlow<String?> = engineManager.lastLoadedRungLabel
-
-    private val _fileMeshState = MutableStateFlow(com.example.engine.UniversalFileMeshState())
-    val fileMeshState: StateFlow<com.example.engine.UniversalFileMeshState> = _fileMeshState.asStateFlow()
+    val fileMeshState: StateFlow<com.example.engine.UniversalFileMeshState> = fileMeshAndPortalDelegate.state
+    val wifiApkUrl: StateFlow<String?> = fileMeshAndPortalDelegate.wifiApkUrl
+    val benchmarkState: StateFlow<VaultBenchmarkState> = vaultAndBenchmarkDelegate.benchmarkState
+    val shardSets: StateFlow<List<com.example.engine.ShardSetStatus>> = vaultAndBenchmarkDelegate.shardSets
 
     private var activeGenerationJob: Job? = null
 
@@ -530,12 +539,73 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             )
             _stationaryAiNodes.value = com.example.engine.AiStationaryNodeRegistry.load(ctx)
             _freeBeingState.value = com.example.engine.FreeBeingOverseerEngine.load(ctx)
+            _freeWifiAutoHone.value = com.example.engine.FreeWifiAutoHoneEngine.load(ctx)
             _pirateRadioState.value = com.example.engine.PirateRadioEngine.load(ctx)
             val loadedUi = terminalAndUiDelegate.loadPersisted(ctx)
             _darkTheme.value = loadedUi.themeMode != "light"
-            _fileMeshState.value = com.example.engine.UniversalFileMeshEngine.load(ctx)
+            val loadedMesh = fileMeshAndPortalDelegate.loadPersisted(ctx)
+            vaultAndBenchmarkDelegate.loadPersisted(ctx)
+            vaultAndBenchmarkDelegate.refreshShardSets(loadedMesh.files)
             engineManager.setOverseerTuneProfile(terminalAndUiDelegate.overseerTune.value)
             engineManager.setThermalLevel(_thermalProfile.value.level)
+            fileMeshAndPortalDelegate.startAutoSyncLoop(
+                context = ctx,
+                scope = viewModelScope,
+                isAllowedToSync = { meshState.value.isLanMeshRunning && !_airGapState.value.airGap.airGapped },
+                selfAnonIdProvider = { offlineMeshEngine.currentAnonNodeId() },
+                sendFrame = { frame -> offlineMeshEngine.sendFileMeshFrame(frame) }
+            )
+            // Periodic Overseer telemetry sampling loop (reversible proposals only — never silently applies)
+            viewModelScope.launch(Dispatchers.IO) {
+                while (true) {
+                    val intervalSec = terminalAndUiDelegate.overseerTune.value.autoSampleIntervalSec.coerceIn(10, 300)
+                    kotlinx.coroutines.delay(intervalSec * 1_000L)
+                    if (terminalAndUiDelegate.overseerTune.value.autoSampleEnabled) {
+                        val sample = com.example.engine.OverseerDeviceSample(
+                            availableRamMb = ramTelemetry.value.availableMb.toInt(),
+                            thermalLevel = _thermalProfile.value.level.name,
+                            avgTokPerSec = _selfTuning.value.avgTokensPerSec,
+                            geneWinRate = currentGeneWinRate(),
+                            meshPeerCount = meshState.value.peers.size,
+                            airGapped = _airGapState.value.airGap.airGapped
+                        )
+                        val next = terminalAndUiDelegate.observeDeviceSample(ctx, sample)
+                        engineManager.setOverseerTuneProfile(next)
+                        engineManager.setThermalLevel(_thermalProfile.value.level)
+                    }
+                }
+            }
+            // Periodic Freewifi Auto-Hone & Auto-Connect loop (yields immediately when Air-Gap is ON)
+            viewModelScope.launch(Dispatchers.IO) {
+                while (true) {
+                    val intervalSec = _freeWifiAutoHone.value.honeIntervalSec.coerceIn(5, 120)
+                    kotlinx.coroutines.delay(intervalSec * 1_000L)
+                    val cur = _freeWifiAutoHone.value
+                    if (cur.autoHoneEnabled) {
+                        val airGapped = _airGapState.value.airGap.airGapped
+                        val next = com.example.engine.FreeWifiAutoHoneEngine.evaluateHoneTick(
+                            current = cur,
+                            neighborPeers = neighborWifiState.value.peers,
+                            lanPeers = meshState.value.peers,
+                            airGapped = airGapped
+                        )
+                        _freeWifiAutoHone.value = next
+                        com.example.engine.FreeWifiAutoHoneEngine.save(ctx, next)
+                        if (!airGapped && next.autoConnectEnabled) {
+                            if (!neighborWifiEngine.state.value.udp47801Running) {
+                                neighborWifiEngine.startUdp47801()
+                            }
+                            if (!meshState.value.isLanMeshRunning) {
+                                toggleLanMesh()
+                            }
+                            neighborWifiEngine.broadcastBeacon47801(
+                                coarseGeohash = hardwareTelemetry.value.coarseGeohash(),
+                                swarmOrderR = _distanceLab.value.swarm.orderR
+                            )
+                        }
+                    }
+                }
+            }
             deviceIdentity = com.example.engine.MeshIdentityEngine.loadOrCreate(deviceIdentityFile())
             val loadedPipeline = com.example.engine.OptInPipelineEngine.loadFromFile(optInPipelineFile())
             _optInPipelineState.value = loadedPipeline
@@ -875,6 +945,15 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                         val msg = terminalAndUiDelegate.stageIncomingGeneFrame(getApplication(), rawFrame, selfId)
                         if (msg.startsWith("Staged dormant")) {
                             _snackbars.tryEmit("$msg ($senderIp)")
+                        }
+                    }
+                },
+                onFileMeshFrame = { rawFrame, senderIp ->
+                    viewModelScope.launch {
+                        val selfId = offlineMeshEngine.currentAnonNodeId()
+                        val added = fileMeshAndPortalDelegate.ingestPeerFrame(getApplication(), rawFrame, senderIp, selfId)
+                        if (added != null) {
+                            vaultAndBenchmarkDelegate.refreshShardSets(fileMeshAndPortalDelegate.state.value.files)
                         }
                     }
                 }
@@ -4179,6 +4258,87 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             .onFailure { _snackbars.tryEmit("Open Settings → Connections → Mobile Hotspot to share 4G.") }
     }
 
+    fun setFreeWifiAutoHone(enabled: Boolean) {
+        val next = _freeWifiAutoHone.value.copy(
+            autoHoneEnabled = enabled,
+            lastSetupNote = if (enabled) "Auto-Hone enabled (every ${_freeWifiAutoHone.value.honeIntervalSec}s)." else "Auto-Hone paused."
+        )
+        _freeWifiAutoHone.value = next
+        com.example.engine.FreeWifiAutoHoneEngine.save(getApplication(), next)
+        _snackbars.tryEmit(next.lastSetupNote)
+    }
+
+    fun setFreeWifiAutoConnect(enabled: Boolean) {
+        val next = _freeWifiAutoHone.value.copy(
+            autoConnectEnabled = enabled,
+            lastSetupNote = if (enabled) "Auto-Connect enabled — joins local Freewifi (:47470 + :47801) when Air-Gap is OFF." else "Auto-Connect paused."
+        )
+        _freeWifiAutoHone.value = next
+        com.example.engine.FreeWifiAutoHoneEngine.save(getApplication(), next)
+        _snackbars.tryEmit(next.lastSetupNote)
+    }
+
+    fun runFreeWifiAutoHoneNow(): com.example.engine.FreeWifiAutoHoneState {
+        val airGapped = _airGapState.value.airGap.airGapped
+        if (!airGapped) neighborWifiEngine.refreshGatewayStatus()
+        val next = com.example.engine.FreeWifiAutoHoneEngine.evaluateHoneTick(
+            current = _freeWifiAutoHone.value,
+            neighborPeers = neighborWifiState.value.peers,
+            lanPeers = meshState.value.peers,
+            airGapped = airGapped
+        )
+        _freeWifiAutoHone.value = next
+        com.example.engine.FreeWifiAutoHoneEngine.save(getApplication(), next)
+        if (!airGapped && next.autoConnectEnabled) {
+            if (!neighborWifiEngine.state.value.udp47801Running) neighborWifiEngine.startUdp47801()
+            if (!meshState.value.isLanMeshRunning) toggleLanMesh()
+            neighborWifiEngine.broadcastBeacon47801(
+                coarseGeohash = hardwareTelemetry.value.coarseGeohash(),
+                swarmOrderR = _distanceLab.value.swarm.orderR
+            )
+        }
+        _snackbars.tryEmit(next.lastSetupNote)
+        return next
+    }
+
+    fun setupFreeWifiBroadcast(): String {
+        val airGapped = _airGapState.value.airGap.airGapped
+        if (airGapped) {
+            val msg = "Freewifi Auto-Setup blocked — turn Air-Gap Sanctuary OFF first."
+            _freeWifiAutoHone.value = _freeWifiAutoHone.value.copy(lastSetupNote = msg)
+            _snackbars.tryEmit(msg)
+            return msg
+        }
+        val next = _freeWifiAutoHone.value.copy(
+            autoHoneEnabled = true,
+            autoConnectEnabled = true,
+            lastSetupNote = "Freewifi Auto-Setup live: :47470 + :47801 + :47880 armed. Copy SSID 'Freewifi' for exact system hotspot."
+        )
+        _freeWifiAutoHone.value = next
+        com.example.engine.FreeWifiAutoHoneEngine.save(getApplication(), next)
+        neighborWifiEngine.setAlwaysBroadcastHotspot(true)
+        if (!neighborWifiEngine.state.value.udp47801Running) neighborWifiEngine.startUdp47801()
+        if (!meshState.value.isLanMeshRunning) toggleLanMesh()
+        if (!_portal47880Running.value) togglePortal47880()
+        neighborWifiEngine.startLocalHotspot { _, msg ->
+            _snackbars.tryEmit(msg)
+        }
+        val ctx = getApplication<Application>()
+        val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText("Freewifi SSID", next.targetSsid))
+        neighborWifiEngine.broadcastBeacon47801(
+            coarseGeohash = hardwareTelemetry.value.coarseGeohash(),
+            swarmOrderR = _distanceLab.value.swarm.orderR
+        )
+        return com.example.engine.FreeWifiAutoHoneEngine.buildSetupChecklist(
+            autoHone = next,
+            wifiState = neighborWifiEngine.state.value,
+            lanRunning = meshState.value.isLanMeshRunning,
+            portalRunning = _portal47880Running.value,
+            airGapped = false
+        )
+    }
+
     fun setNeighborGuestIsolation(enabled: Boolean) {
         neighborWifiEngine.setGuestIsolation(enabled)
     }
@@ -5459,6 +5619,189 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
                     genes = genes.value,
                     airGapped = _airGapState.value.airGap.airGapped
                 ).summary
+            override fun autoTuneSummary(): String {
+                val p = lastUniversalPlan.value
+                val ov = overseerTuneProfile.value
+                return buildString {
+                    appendLine("Overseer: ${ov.profileName} · samples=${ov.sampleCount} · autoSample=${if (ov.autoSampleEnabled) "ON (${ov.autoSampleIntervalSec}s)" else "OFF"}")
+                    appendLine(if (p != null) "Plan: ${p.rationale}" else "Plan: (load or tune a model to compute)")
+                    append(vaultAndBenchmarkDelegate.summaryForTerminal())
+                }
+            }
+            override fun runAutoTuneAll(): String {
+                autoTuneAllModels()
+                return "Queued Universal Auto-Tune across ${models.value.size} model(s)."
+            }
+            override fun runBenchmark(query: String): String {
+                val target = if (query.isBlank()) models.value.firstOrNull()
+                else models.value.firstOrNull {
+                    it.displayName.contains(query, ignoreCase = true) || it.fileName.contains(query, ignoreCase = true)
+                }
+                if (target == null) return "No matching GGUF model found to benchmark."
+                runModelBenchmark(target)
+                return "Started live tok/s benchmark for ${target.displayName}."
+            }
+            override fun setOverseerAutoSample(enabled: Boolean): String {
+                toggleOverseerAutoSample(enabled)
+                return "Overseer auto-sample → ${if (enabled) "ON" else "OFF"}"
+            }
+            override fun setOverseerSampleInterval(seconds: Int): String {
+                setOverseerAutoSampleInterval(seconds)
+                return "Overseer auto-sample interval → ${seconds.coerceIn(10, 300)}s"
+            }
+            override fun meshFilesSummary(): String {
+                val st = fileMeshState.value
+                val lines = mutableListOf(
+                    "File Mesh: ${st.files.size} file(s) · 7s auto-sync=${if (st.autoSync7sEnabled) "ON" else "OFF"} · ticks=${st.syncTickCount}"
+                )
+                st.files.take(12).forEach { f ->
+                    val tag = if (f.isRemoteManifestOnly) "[PEER:${f.sourcePeerId}]" else "[LOCAL]"
+                    lines += "  • $tag ${f.fileName} (${f.kind.label}, ${com.example.engine.UniversalFileMeshEngine.formatMeshSize(f.sizeBytes)}, sha:${f.sha256Short})"
+                }
+                return lines.joinToString("\n")
+            }
+            override fun triggerMeshFilesSync(): String {
+                syncFileMeshNow()
+                return "Triggered immediate NXMESH1| sync sweep."
+            }
+            override fun setMeshFilesAutoSync7s(enabled: Boolean): String {
+                toggleFileMeshAutoSync7s(enabled)
+                return "7s File Mesh auto-sync → ${if (enabled) "ON" else "OFF"}"
+            }
+            override fun shardsSummary(): String {
+                val sets = shardSets.value
+                return if (sets.isEmpty()) "No split GGUF shards staged."
+                else sets.joinToString("\n") { "- ${it.summary}" }
+            }
+            override fun mergeShardByBase(baseQuery: String): String {
+                val found = shardSets.value.firstOrNull { it.baseName.contains(baseQuery, ignoreCase = true) }
+                    ?: return "No split shard set matching '$baseQuery'. Run 'meshfiles shards'."
+                mergeShardSet(found)
+                return "Started streaming merge for ${found.baseName} (${found.totalExpected} shards)."
+            }
+            override fun inspectGgufSummary(query: String): String {
+                val target = models.value.firstOrNull {
+                    it.displayName.contains(query, ignoreCase = true) || it.fileName.contains(query, ignoreCase = true)
+                } ?: return "No model matching '$query'."
+                val plan = com.example.engine.UniversalGgufAutoTuner.planForFile(
+                    file = File(target.filePath),
+                    ram = ramTelemetry.value,
+                    thermalLevel = _thermalProfile.value.level,
+                    overseerTune = overseerTuneProfile.value,
+                    roleHint = target.role
+                )
+                return "${target.displayName} [${target.role}] · ${target.architecture} · ${target.quantization}\n${plan.rationale}\nRungs: ${plan.fallbackLadder.joinToString(" → ") { it.label }}"
+            }
+            override fun wifiApkShareStatus(): String {
+                val url = fileMeshAndPortalDelegate.refreshWifiShareUrl()
+                val apkSize = fileMeshAndPortalDelegate.hostApkFile(app)?.length() ?: 0L
+                return "Portal :47880=${if (_portal47880Running.value) "ON" else "OFF"} · Air-Gap=${if (_airGapState.value.airGap.airGapped) "ON" else "OFF"} · APK=${com.example.engine.UniversalFileMeshEngine.formatMeshSize(apkSize)}\nDownload URL: ${url ?: "(connect to Wi-Fi or start hotspot)"}"
+            }
+            override fun setPortalServerRunning(running: Boolean): String {
+                if (_airGapState.value.airGap.airGapped && running) return "Blocked — turn Air-Gap OFF first."
+                if (_portal47880Running.value != running) togglePortal47880()
+                return "Wi-Fi APK Portal :47880 → ${if (running) "ON" else "OFF"}"
+            }
+            override fun phoneListSummary(query: String): String {
+                val st = _grantedFolder.value
+                if (st.treeUri.isBlank()) return "No phone folder granted yet. Run 'phone pick' or open Command Deck → Hub."
+                val matches = PhoneFolderBridge.findFiles(st, query)
+                if (matches.isEmpty()) return "No files matching '$query' in ${st.folderLabel} (${st.files.size} total)."
+                return buildString {
+                    appendLine("Phone folder '${st.folderLabel}' (${matches.size}/${st.files.size} file(s)):")
+                    matches.take(30).forEach { f ->
+                        appendLine("  • ${f.name} (${com.example.engine.UniversalFileMeshEngine.formatMeshSize(f.sizeBytes)}, ${f.mimeType})")
+                    }
+                }.trimEnd()
+            }
+            override fun phoneReadText(nameQuery: String): String =
+                PhoneFolderBridge.readTextFile(app, _grantedFolder.value, nameQuery)
+            override fun phoneWriteText(fileName: String, content: String): String =
+                PhoneFolderBridge.writeTextFile(app, _grantedFolder.value, fileName, content)
+            override fun triggerPhoneFolderPicker(): String {
+                _agentNavigationEvents.tryEmit("hub")
+                return "Opened Hub — tap 'Grant Phone Folder' to pick a SAF directory (zero broad storage permission)."
+            }
+            override fun loadGgufByQuery(query: String): String {
+                val target = models.value.firstOrNull {
+                    it.displayName.contains(query, ignoreCase = true) || it.fileName.contains(query, ignoreCase = true)
+                } ?: return "No GGUF model matching '$query'."
+                preloadModel(target)
+                return "Loading ${target.displayName} into RAM..."
+            }
+            override fun unloadGgufEngine(): String {
+                unloadEngine()
+                return "Unloading active GGUF model from RAM."
+            }
+            override fun assignGgufRole(query: String, roleName: String): String {
+                val target = models.value.firstOrNull {
+                    it.displayName.contains(query, ignoreCase = true) || it.fileName.contains(query, ignoreCase = true)
+                } ?: return "No GGUF model matching '$query'."
+                val role = ModelRole.fromKey(roleName)
+                assignModelRole(target, role)
+                return "Assigned ${target.displayName} → ${role.label}"
+            }
+            override fun overseerStatusSummary(): String {
+                val ov = overseerTuneProfile.value
+                val prop = currentOverseerProposal()
+                val base = _overseerState.value.baseline
+                val staged = _overseerState.value.stagedCandidate
+                val phone = _grantedFolder.value
+                val hone = _freeWifiAutoHone.value
+                return buildString {
+                    appendLine("OVERSEER UNIFIED ACCESS")
+                    appendLine("  Auto-Tune:  ${ov.profileName} · samples=${ov.sampleCount} · auto=${if (ov.autoSampleEnabled) "ON (${ov.autoSampleIntervalSec}s)" else "OFF"}")
+                    appendLine("  Proposal:   ${prop.recommendedName} — ${prop.rationale}")
+                    appendLine("  Baseline:   ${base.versionLabel} · staged=${staged?.bundle?.versionLabel ?: "(none)"}")
+                    appendLine("  Phone SAF:  ${if (phone.treeUri.isBlank()) "not granted ('phone pick')" else "${phone.folderLabel} (${phone.files.size} files)"}")
+                    appendLine("  GGUFs:      ${models.value.size} model(s) · shards=${shardSets.value.size}")
+                    appendLine("  File Mesh:  ${fileMeshState.value.files.size} file(s) · 7s=${if (fileMeshState.value.autoSync7sEnabled) "ON" else "OFF"}")
+                    appendLine("  Freewifi:   autoHone=${if (hone.autoHoneEnabled) "ON" else "OFF"} · autoConnect=${if (hone.autoConnectEnabled) "ON" else "OFF"} · ticks=${hone.honeTickCount}")
+                    append("  Terminal:   phone | gguf | overseer run <cmd> | wifi")
+                }
+            }
+            override fun sampleOverseerNow(): String {
+                sampleOverseerTune()
+                return "Sampled Overseer telemetry & updated proposal."
+            }
+            override fun applyOverseerNow(): String {
+                applyOverseerTune()
+                return "Applied Overseer tune proposal (reversible via 'overseer rollback')."
+            }
+            override fun rollbackOverseerNow(): String {
+                revertOverseerTune()
+                return "Rolled back Overseer tune to previous snapshot."
+            }
+            override fun wifiAutoHoneStatus(): String =
+                com.example.engine.FreeWifiAutoHoneEngine.buildSetupChecklist(
+                    autoHone = _freeWifiAutoHone.value,
+                    wifiState = neighborWifiEngine.state.value,
+                    lanRunning = meshState.value.isLanMeshRunning,
+                    portalRunning = _portal47880Running.value,
+                    airGapped = _airGapState.value.airGap.airGapped
+                )
+            override fun runWifiAutoHoneNow(): String = runFreeWifiAutoHoneNow().lastSetupNote
+            override fun setWifiAutoHone(enabled: Boolean): String {
+                setFreeWifiAutoHone(enabled)
+                return "Freewifi Auto-Hone → ${if (enabled) "ON" else "OFF"}"
+            }
+            override fun setWifiAutoConnect(enabled: Boolean): String {
+                setFreeWifiAutoConnect(enabled)
+                return "Freewifi Auto-Connect → ${if (enabled) "ON" else "OFF"}"
+            }
+            override fun setWifiBroadcast(enabled: Boolean): String {
+                if (_airGapState.value.airGap.airGapped && enabled) {
+                    return "Blocked — turn Air-Gap OFF before broadcasting Freewifi."
+                }
+                if (enabled) {
+                    if (!neighborWifiEngine.state.value.hotspotActive) toggleNeighborHotspot()
+                    if (!neighborWifiEngine.state.value.udp47801Running) neighborWifiEngine.startUdp47801()
+                } else {
+                    neighborWifiEngine.stopLocalHotspot(userInitiated = true)
+                }
+                return "Freewifi broadcast → ${if (enabled) "ON" else "PAUSED"}"
+            }
+            override fun setupFreeWifiNow(): String = setupFreeWifiBroadcast()
         }
         terminalAndUiDelegate.runCommand(clean, bridge)
     }
@@ -6122,18 +6465,18 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
             }
 
             if (newEntries.isNotEmpty()) {
-                val merged = (newEntries + _fileMeshState.value.files).take(120)
+                val merged = (newEntries + fileMeshAndPortalDelegate.state.value.files).take(120)
                 val note = buildString {
                     append("Staged ${newEntries.size} mesh file(s)")
                     if (stagedGenes > 0) append(" · $stagedGenes dormant NXGENE1 frame(s)")
                     if (routedGgufs > 0) append(" · $routedGgufs GGUF queued")
                     if (routedMmproj > 0) append(" · $routedMmproj mmproj queued")
                 }
-                val next = com.example.engine.UniversalFileMeshState(files = merged, lastAction = note)
-                _fileMeshState.value = next
+                val next = fileMeshAndPortalDelegate.state.value.copy(files = merged, lastAction = note)
                 withContext(Dispatchers.IO) {
-                    com.example.engine.UniversalFileMeshEngine.save(ctx, next)
+                    fileMeshAndPortalDelegate.updateState(ctx, next)
                 }
+                vaultAndBenchmarkDelegate.refreshShardSets(merged)
                 _snackbars.tryEmit(note)
             } else if (routedGgufs > 0 || routedMmproj > 0) {
                 _snackbars.tryEmit("Routing $routedGgufs GGUF LLM(s) & $routedMmproj mmproj projector(s) to Vault")
@@ -6190,15 +6533,122 @@ class LocalForgeViewModel(application: Application) : AndroidViewModel(applicati
     fun removeStagedMeshFile(entry: com.example.engine.StagedMeshFile) {
         val ctx = getApplication<Application>()
         viewModelScope.launch {
-            withContext(Dispatchers.IO) { runCatching { File(entry.localPath).delete() } }
-            val next = com.example.engine.UniversalFileMeshState(
-                files = _fileMeshState.value.files.filterNot { it.id == entry.id },
+            if (entry.localPath.isNotBlank()) {
+                withContext(Dispatchers.IO) { runCatching { File(entry.localPath).delete() } }
+            }
+            val nextFiles = fileMeshAndPortalDelegate.state.value.files.filterNot { it.id == entry.id }
+            val next = fileMeshAndPortalDelegate.state.value.copy(
+                files = nextFiles,
                 lastAction = "Removed ${entry.fileName} from file mesh."
             )
-            _fileMeshState.value = next
-            withContext(Dispatchers.IO) { com.example.engine.UniversalFileMeshEngine.save(ctx, next) }
+            withContext(Dispatchers.IO) { fileMeshAndPortalDelegate.updateState(ctx, next) }
+            vaultAndBenchmarkDelegate.refreshShardSets(nextFiles)
             _snackbars.tryEmit("Removed ${entry.fileName}")
         }
+    }
+
+    fun toggleFileMeshAutoSync7s(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            fileMeshAndPortalDelegate.toggleAutoSync7s(getApplication(), enabled)
+        }
+        _snackbars.tryEmit(if (enabled) "File Mesh 7s auto-sync ON" else "File Mesh 7s auto-sync paused")
+    }
+
+    fun syncFileMeshNow() {
+        val count = fileMeshAndPortalDelegate.syncNow(
+            context = getApplication(),
+            selfAnonId = offlineMeshEngine.currentAnonNodeId(),
+            sendFrame = { frame -> offlineMeshEngine.sendFileMeshFrame(frame) }
+        )
+        _snackbars.tryEmit("Synced $count file manifest(s) over LAN :47470")
+    }
+
+    fun pullRemoteMeshFile(entry: com.example.engine.StagedMeshFile) {
+        viewModelScope.launch {
+            val res = fileMeshAndPortalDelegate.pullRemoteFile(getApplication(), entry)
+            res.onSuccess { pulled ->
+                vaultAndBenchmarkDelegate.refreshShardSets(fileMeshAndPortalDelegate.state.value.files)
+                _snackbars.tryEmit("Pulled ${pulled.fileName} over Wi-Fi")
+            }.onFailure { err ->
+                _snackbars.tryEmit("Pull failed: ${err.message ?: "peer unreachable"}")
+            }
+        }
+    }
+
+    fun mergeShardSet(status: com.example.engine.ShardSetStatus) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val outputDir = File(ctx.filesDir, "models").apply { mkdirs() }
+            val result = withContext(Dispatchers.IO) {
+                vaultAndBenchmarkDelegate.mergeShardSet(status, outputDir)
+            }
+            if (result.success && result.mergedFile != null) {
+                registerDownloadedOrImportedFile(result.mergedFile, null, null)
+            }
+            _snackbars.tryEmit(result.message)
+        }
+    }
+
+    fun runModelBenchmark(modelOverride: GgufModelEntity? = null) {
+        val target = modelOverride ?: models.value.firstOrNull()
+        if (target == null) {
+            _snackbars.tryEmit("Import a .gguf model first to benchmark")
+            return
+        }
+        if (vaultAndBenchmarkDelegate.benchmarkState.value.isBenchmarking) return
+        viewModelScope.launch {
+            vaultAndBenchmarkDelegate.setBenchmarking(true, target.displayName)
+            var lastTps = 0f
+            var lastLatency = 0L
+            try {
+                engineManager.streamCompletion(
+                    model = target,
+                    turns = listOf(PromptTurn(true, "Reply in one short sentence confirming local speed benchmark.")),
+                    systemPromptOverride = "Be concise.",
+                    maxTokensOverride = 48
+                ).collect { ev ->
+                    if (ev.tokensPerSec > 0f) lastTps = ev.tokensPerSec
+                    if (ev.latencyMs > 0L) lastLatency = ev.latencyMs
+                }
+                val entry = ModelBenchmarkEntry(
+                    modelId = target.id,
+                    modelName = target.displayName,
+                    tokensPerSec = lastTps,
+                    latencyMs = lastLatency,
+                    contextTokens = target.contextLength,
+                    threads = target.threads,
+                    rungLabel = lastLoadedRungLabel.value ?: "Primary",
+                    freeRamMb = ramTelemetry.value.availableMb
+                )
+                vaultAndBenchmarkDelegate.recordBenchmark(getApplication(), entry)
+                if (lastTps > 0f) {
+                    _selfTuning.value = com.example.engine.SelfTuningEngine.recordMeasurement(
+                        current = _selfTuning.value,
+                        tokensPerSec = lastTps,
+                        availableRamMb = ramTelemetry.value.availableMb
+                    )
+                }
+                _snackbars.tryEmit("Benchmark: ${target.displayName} @ ${String.format(java.util.Locale.US, "%.1f", lastTps)} tok/s")
+            } catch (t: Throwable) {
+                vaultAndBenchmarkDelegate.setBenchmarking(false, null)
+                _snackbars.tryEmit("Benchmark failed: ${t.message ?: "Error"}")
+            }
+        }
+    }
+
+    fun toggleOverseerAutoSample(enabled: Boolean) {
+        val next = terminalAndUiDelegate.setOverseerAutoSample(getApplication(), enabled)
+        engineManager.setOverseerTuneProfile(next)
+        _snackbars.tryEmit(next.lastLearnedNote)
+    }
+
+    fun setOverseerAutoSampleInterval(seconds: Int) {
+        val next = terminalAndUiDelegate.setOverseerSampleInterval(getApplication(), seconds)
+        engineManager.setOverseerTuneProfile(next)
+    }
+
+    fun refreshWifiApkShareUrl() {
+        fileMeshAndPortalDelegate.refreshWifiShareUrl()
     }
 
     fun downloadCatalogModel(item: CatalogGgufModel) {

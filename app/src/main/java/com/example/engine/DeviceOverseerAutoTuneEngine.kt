@@ -30,7 +30,9 @@ data class OverseerTuneProfile(
     val avgObservedTokPerSec: Float = 0f,
     val lastLearnedNote: String = "Observing your device locally to adapt RAM, speed, mesh & UI density.",
     val recentSamples: List<OverseerDeviceSample> = emptyList(),
-    val rollbackProfile: OverseerTuneRollback? = null
+    val rollbackProfile: OverseerTuneRollback? = null,
+    val autoSampleEnabled: Boolean = false,
+    val autoSampleIntervalSec: Int = 30
 )
 
 data class OverseerTuneRollback(
@@ -221,6 +223,8 @@ object DeviceOverseerAutoTuneEngine {
         put("avgObservedRamMb", p.avgObservedRamMb)
         put("avgObservedTokPerSec", p.avgObservedTokPerSec.toDouble())
         put("lastLearnedNote", p.lastLearnedNote)
+        put("autoSampleEnabled", p.autoSampleEnabled)
+        put("autoSampleIntervalSec", p.autoSampleIntervalSec)
         put("recentSamples", JSONArray().apply {
             p.recentSamples.takeLast(MAX_SAMPLES).forEach { s ->
                 put(JSONObject().apply {
@@ -290,7 +294,9 @@ object DeviceOverseerAutoTuneEngine {
             avgObservedTokPerSec = o.optDouble("avgObservedTokPerSec", 0.0).toFloat().coerceAtLeast(0f),
             lastLearnedNote = o.optString("lastLearnedNote", "Observing your device locally."),
             recentSamples = samples,
-            rollbackProfile = rb
+            rollbackProfile = rb,
+            autoSampleEnabled = o.optBoolean("autoSampleEnabled", false),
+            autoSampleIntervalSec = o.optInt("autoSampleIntervalSec", 30).coerceIn(10, 300)
         )
     }.getOrDefault(OverseerTuneProfile())
 }

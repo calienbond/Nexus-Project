@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.engine.FreeWifiAutoHoneState
 import com.example.engine.NeighborWifiState
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalRoleAccents
@@ -77,7 +78,12 @@ fun NeighborWifiCard(
     onClearStoreForward: () -> Unit,
     onExportWireGuard: () -> Unit,
     onExportYggdrasil: () -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    freeWifiAutoHone: FreeWifiAutoHoneState = FreeWifiAutoHoneState(),
+    onToggleAutoHone: (Boolean) -> Unit = {},
+    onToggleAutoConnect: (Boolean) -> Unit = {},
+    onHoneNow: () -> Unit = {},
+    onAutoSetupFreeWifi: () -> Unit = {}
 ) {
     val accents = LocalRoleAccents.current
     val context = LocalContext.current
@@ -330,6 +336,81 @@ fun NeighborWifiCard(
                 Icon(Icons.Filled.Router, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Broadcast Neighbor Beacon (:47801)", maxLines = 1)
+            }
+
+            // Freewifi Auto-Hone, Auto-Connect & One-Tap Auto-Setup
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(1.dp, accents.main.copy(alpha = 0.28f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "AUTO-HONE & AUTO-SETUP (${freeWifiAutoHone.targetSsid})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accents.main
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Auto-Hone (${freeWifiAutoHone.honeIntervalSec}s · #${freeWifiAutoHone.honeTickCount})",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = freeWifiAutoHone.autoHoneEnabled,
+                            onCheckedChange = onToggleAutoHone,
+                            modifier = Modifier.testTag("wifi_autohone_switch")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Auto-Connect (:47470 + :47801)",
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = freeWifiAutoHone.autoConnectEnabled,
+                            onCheckedChange = onToggleAutoConnect,
+                            modifier = Modifier.testTag("wifi_autoconnect_switch")
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = onHoneNow,
+                            modifier = Modifier.weight(1f).testTag("wifi_hone_now_button")
+                        ) {
+                            Text("Hone Now", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = onAutoSetupFreeWifi,
+                            modifier = Modifier.weight(1f).testTag("wifi_auto_setup_button")
+                        ) {
+                            Text("Setup Freewifi", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    freeWifiAutoHone.bestCandidate?.let { best ->
+                        Text(
+                            "Best peer: ${best.label} (${best.endpoint}, ${best.transport}, ${String.format(Locale.US, "%.2f", best.score)}${if (best.hasGatewayUplink) ", 4G GW" else ""})",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = JetBrainsMonoFontFamily,
+                            color = accents.main
+                        )
+                    }
+                    Text(
+                        freeWifiAutoHone.lastSetupNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             // Guest Isolation + Rate Limit

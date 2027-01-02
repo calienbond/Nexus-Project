@@ -32,9 +32,13 @@ object PhoneFolderBridge {
     private const val MAX_INDEXED = 60
 
     fun persistAndIndex(context: Context, treeUri: Uri): GrantedFolderState {
+        val both = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         runCatching {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            context.contentResolver.takePersistableUriPermission(treeUri, both)
+        }.onFailure {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
         }
         val state = indexTree(context, treeUri)
         save(context, state)
@@ -117,6 +121,57 @@ object PhoneFolderBridge {
                 put("files", arr)
             }.toString()
             File(context.filesDir, STORE_FILE).writeText(json, Charsets.UTF_8)
+        }
+    }
+
+    fun findFiles(state: GrantedFolderState, query: String): List<IndexedFolderFile> {
+        val q = query.trim().lowercase()
+        return if (q.isEmpty()) state.files
+        else state.files.filter { it.name.lowercase().contains(q) || it.mimeType.lowercase().contains(q) }
+    }
+
+    fun readTextFile(context: Context, state: GrantedFolderState, nameQuery: String, maxChars: Int = 3200): String {
+        if (state.treeUri.isBlank()) return "No phone folder granted yet. Run 'phone pick' or grant a folder in Command Deck."
+        val target = state.files.firstOrNull { it.name.equals(nameQuery, ignoreCase = true) }
+            ?: state.files.firstOrNull { it.name.contains(nameQuery, ignoreCase = true) }
+            ?: return "No file matching '$nameQuery' in ${state.folderLabel}."
+        return runCatching {
+            val uri = Uri.parse(target.uriString)
+            context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { reader ->
+                val buf = CharArray(maxChars)
+                val read = reader.read(buf)
+                if (read > 0) String(buf, 0, read) else "(empty file)"
+            } ?: "Could not open ${target.name} (check folder permission)."
+        }.getOrElse { err ->
+            "Read failed for ${target.name}: ${err.message ?: err.javaClass.simpleName}"
+        }
+    }
+
+    fun writeTextFile(context: Context, state: GrantedFolderState, fileName: String, content: String): String {
+        if (state.treeUri.isBlank()) return "No phone folder granted yet. Run 'phone pick' to grant a folder."
+        val cleanName = fileName.replace(Regex("""[^A-Za-z0-9._-]"""), "_").take(80).ifBlank { "nexus_note.txt" }
+        val lower = cleanName.lowercase()
+        if (listOf(".apk", ".aab", ".dex", ".jar", ".so", ".sh", ".exe").any { lower.endsWith(it) }) {
+            return "Blocked executable extension for safety: $cleanName"
+        }
+        return runCatching {
+            val treeUri = Uri.parse(state.treeUri)
+            val existing = state.files.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+            val docUri = if (existing != null) {
+                Uri.parse(existing.uriString)
+            } else {
+                val parentId = DocumentsContract.getTreeDocumentId(treeUri)
+                val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentId)
+                DocumentsContract.createDocument(context.contentResolver, parentUri, "text/plain", cleanName)
+                    ?: return "Could not create $cleanName (folder may be read-only — re-grant with write access)."
+            }
+            context.contentResolver.openOutputStream(docUri, "wt")?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: return "Could not write to $cleanName (read-only grant)."
+            "Wrote ${content.length} chars → phone:${state.folderLabel}/$cleanName"
+        }.getOrElse { err ->
+            "Write failed: ${err.message ?: "re-grant folder with write access"}"
         }
     }
 }

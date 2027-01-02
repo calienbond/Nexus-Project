@@ -234,6 +234,31 @@ class TerminalAndUiDelegate {
         return next to msg
     }
 
+    fun setOverseerAutoSample(context: Context, enabled: Boolean): OverseerTuneProfile {
+        val next = _overseerTune.value.copy(
+            autoSampleEnabled = enabled,
+            lastLearnedNote = if (enabled) {
+                "Auto-sampling every ${_overseerTune.value.autoSampleIntervalSec}s (reversible proposals only)."
+            } else {
+                "Automatic periodic sampling paused."
+            }
+        )
+        _overseerTune.value = next
+        DeviceOverseerAutoTuneEngine.save(context, next)
+        return next
+    }
+
+    fun setOverseerSampleInterval(context: Context, seconds: Int): OverseerTuneProfile {
+        val clamped = seconds.coerceIn(10, 300)
+        val next = _overseerTune.value.copy(
+            autoSampleIntervalSec = clamped,
+            lastLearnedNote = "Overseer auto-sample interval set to ${clamped}s."
+        )
+        _overseerTune.value = next
+        DeviceOverseerAutoTuneEngine.save(context, next)
+        return next
+    }
+
     fun runCommand(rawLine: String, host: TerminalHostBridge) {
         val clean = rawLine.trim()
         if (clean.isEmpty()) return

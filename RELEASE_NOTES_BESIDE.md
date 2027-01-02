@@ -234,3 +234,36 @@
   - `:app:testDebugUnitTest --no-daemon`: **44 files, 249 tests, 0 failures, 0 errors, 0 skipped** (includes new `UniversalGgufAutoTunerTest.kt` + updated `LocalForgeHumanFlowTest.kt`).
   - `:app:assembleDebug --no-daemon`: **BUILD SUCCESSFUL**, **0 Kotlin warnings**.
   - **Honest Note**: Non-GGUF weight formats (`.safetensors`, `.onnx`, `.pte`, `.bin`) are cataloged/staged beside local files for mesh sharing/export; on-device llama.cpp execution requires `.gguf` format. Real hardware load/RAM/thermal testing on physical Android devices remains outside this cloud container.
+
+---
+## Entry 2026-12-30T18:39-08:00 — 7s File Mesh Auto-Sync, Split GGUF Shard Stream-Merger, Wi-Fi APK Self-Share (:47880), Deep Terminal Pipeline, Adaptive Vault & Extracted Delegates
+
+### Added / Changed
+- **7-Second Staged Universal File Mesh Auto-Sync (`NXMESH1|`)**:
+  - Extended `UniversalFileMeshEngine.kt` with `sourcePeerId`, `remoteDownloadUrl`, `isRemoteManifestOnly`, `autoSync7sEnabled = true`, `lastSyncMs`, `syncTickCount`, and CRC32-checked / self-origin-guarded / PII-guarded `encodeMeshManifestFrame` & `decodeMeshManifestFrame`.
+  - Marked `NXMESH1|` as `OPEN_METADATA` in `MeshAutoCipherEngine.kt` and routed it in `OfflineMeshEngine.kt` (`onFileMeshFrame`, `sendFileMeshFrame`).
+- **Split GGUF Shard Verifier & Stream-Merger (`GgufShardMerger.kt`)**:
+  - Discovers `<base>-00001-of-0000N.gguf` sets, checks completeness, `GGUF` magic bytes, and disk headroom, and stream-merges with a 1 MB buffer into a new file beside originals without deleting source shards.
+- **Wi-Fi APK Self-Share & Peer Mesh File Server (`LocalBrowserPortalServer.kt`)**:
+  - Added per-client threads (15s timeout), HTML share portal (`/`, `/app`, `/install`), `/download/nexus.apk` (streaming `applicationInfo.sourceDir` directly — zero broad storage permissions), and `/mesh/<sha>` binary downloads. Both endpoints immediately return `403` when Air-Gap is active.
+  - Extended `/status.json` with `apk_download_url`, `apk_size_bytes`, `mesh_files_count`, and `auto_sync_7s:true`; replaced hardcoded version strings with `BuildConfig.VERSION_NAME`.
+- **Safe Delegate Extraction from `LocalForgeViewModel.kt`**:
+  - Extracted `VaultAndBenchmarkDelegate.kt` (persisted `gguf_benchmark_history_v1.json`, live tok/s history, shard discovery/merging) and `FileMeshAndPortalDelegate.kt` (7s auto-sync loop, LAN IPv4 discovery, Wi-Fi APK URL, peer pull over HTTP).
+- **Deep Command Terminal Controls & Pipeline Runner (`NexusCommandTerminalEngine.kt`)**:
+  - Added `autotune`/`tune`, `meshfiles`/`filemesh`, `gguf`, `share`/`wifiapk`, and `run`/`pipe` (`;`-separated pipeline runner, max 8 steps, nested `run`/`pipe` guard). Added quick-run chips in `NexusCommandTerminalSheet.kt`.
+- **Overseer Periodic Telemetry Auto-Sample Toggle (`DeviceOverseerAutoTuneEngine.kt`, `GeneUiAndOverseerCards.kt`)**:
+  - Persisted `autoSampleEnabled` (default `false`) and `autoSampleIntervalSec` (`30s`, clamped `10..300s`). Periodic sampling only updates local proposals — never silently applies tunes.
+- **Adaptive Tablet/Foldable Vault UI & Live Controls (`GgufVaultScreen.kt`, `UniversalGgufAutoTunerCard.kt`, `LocalForgeApp.kt`)**:
+  - Wrapped `GgufVaultScreen` in `BoxWithConstraints` with side-by-side two-column `LazyColumn` panes at `maxWidth >= 720.dp` and the existing single-column phone layout below `720.dp`.
+  - Added live **Bench** button & benchmark bar strip, **Wi-Fi APK Share** URL copy + `:47880` toggle, **Split GGUF Shards** merge button + progress bar, and **7s Auto-Sync** switch + **Sync Now** + peer **Pull** button.
+  - Replaced deprecated `Icons.Filled.MergeType` with `Icons.AutoMirrored.Filled.MergeType`.
+- **Unit Tests**: Added `ShardMergerMeshSyncAndPortalTest.kt` (8 new tests covering shard discovery/merge/magic guard, `NXMESH1|` roundtrip/CRC32/self/PII guards, JSON persistence, Overseer auto-sample JSON, terminal commands/pipeline, and live localhost `LocalBrowserPortalServer` `/download/nexus.apk`, `/mesh/<sha>`, and Air-Gap `403`).
+
+### Verification Receipts (Cloud Container)
+- `./gradlew :app:testDebugUnitTest --no-daemon` → **BUILD SUCCESSFUL** — **45 files, 257 tests, 0 failures, 0 errors, 0 skipped** (pre-icon swap; icon swap verified in both debug APK and release Kotlin compile).
+- `./gradlew :app:assembleDebug --no-daemon` → **BUILD SUCCESSFUL** (50s, **0 warnings**), `app/build/outputs/apk/debug/app-debug.apk` (**306M**).
+- `./gradlew :app:compileReleaseKotlin --no-daemon` → **BUILD SUCCESSFUL** (35s, **0 warnings**, default `nexus.r8=false`).
+- Zero paid pins, zero broad storage permissions, `signingConfigs` untouched.
+
+### Standing Physical Hold
+- Multi-device physical **`T12`** hardware pass (two phones on same Wi-Fi/hotspot testing `/download/nexus.apk` browser install, 7s `NXMESH1|` sync + `/mesh/<sha>` pull, real split `.gguf` merge/load/benchmark speed/thermals, and tablet/foldable visual feel) and CI `-Pnexus.r8=true` shrinking remain outside this cloud container.

@@ -4,12 +4,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -119,8 +122,19 @@ fun GgufVaultScreen(
     universalAutoTunePlan: com.example.engine.UniversalAutoTunePlan? = null,
     lastLoadedRungLabel: String? = null,
     fileMeshState: com.example.engine.UniversalFileMeshState = com.example.engine.UniversalFileMeshState(),
+    benchmarkState: com.example.ui.VaultBenchmarkState = com.example.ui.VaultBenchmarkState(),
+    shardSets: List<com.example.engine.ShardSetStatus> = emptyList(),
+    wifiApkUrl: String? = null,
+    portalRunning: Boolean = false,
     onImportAnyMeshUris: (List<android.net.Uri>) -> Unit = {},
     onAutoTuneAllModels: () -> Unit = {},
+    onRunBenchmark: () -> Unit = {},
+    onToggleAutoSync7s: (Boolean) -> Unit = {},
+    onSyncFileMeshNow: () -> Unit = {},
+    onPullRemoteMeshFile: (com.example.engine.StagedMeshFile) -> Unit = {},
+    onMergeShardSet: (com.example.engine.ShardSetStatus) -> Unit = {},
+    onTogglePortal47880: () -> Unit = {},
+    onCopyWifiUrl: (String) -> Unit = {},
     onFeedMeshFileToChat: (com.example.engine.StagedMeshFile) -> Unit = {},
     onRemoveMeshFile: (com.example.engine.StagedMeshFile) -> Unit = {},
     onNotify: (String) -> Unit = {},
@@ -165,11 +179,9 @@ fun GgufVaultScreen(
         else -> null
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    val vaultCtx = LocalContext.current
+
+    fun LazyListScope.addVaultControlPane() {
         // RAM + Offline engine telemetry card
         item {
             EngineRamTelemetryCard(
@@ -227,8 +239,19 @@ fun GgufVaultScreen(
                 lastLoadedRung = lastLoadedRungLabel,
                 modelCount = models.size,
                 fileMeshState = fileMeshState,
+                benchmarkState = benchmarkState,
+                shardSets = shardSets,
+                wifiApkUrl = wifiApkUrl,
+                portalRunning = portalRunning,
                 onPickAnyFiles = { anyFileMeshPicker.launch(arrayOf("*/*")) },
                 onAutoTuneAllModels = onAutoTuneAllModels,
+                onRunBenchmark = onRunBenchmark,
+                onToggleAutoSync7s = onToggleAutoSync7s,
+                onSyncFileMeshNow = onSyncFileMeshNow,
+                onPullRemoteMeshFile = onPullRemoteMeshFile,
+                onMergeShardSet = onMergeShardSet,
+                onTogglePortal47880 = onTogglePortal47880,
+                onCopyWifiUrl = onCopyWifiUrl,
                 onFeedMeshFileToChat = onFeedMeshFileToChat,
                 onRemoveMeshFile = onRemoveMeshFile
             )
@@ -250,7 +273,7 @@ fun GgufVaultScreen(
 
         // Custom GGUF Optimization Profiles Drawer + Live Phone AI GGUF Feed Stream
         item {
-            val ctx = LocalContext.current
+            val ctx = vaultCtx
             var profilesExpanded by remember { mutableStateOf(false) }
             var feedExpanded by remember { mutableStateOf(false) }
             Surface(
@@ -429,7 +452,9 @@ fun GgufVaultScreen(
                 )
             }
         }
+    }
 
+    fun LazyListScope.addVaultLibraryPane() {
         // 3 Primary Specialist Slots: MAIN, CODER, REASONING
         item {
             Text(
@@ -577,6 +602,44 @@ fun GgufVaultScreen(
                     onConfigure = { editingModel = model },
                     onDelete = { onDeleteModel(model) }
                 )
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        if (maxWidth >= 720.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("vault_adaptive_split_layout")
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    addVaultControlPane()
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(start = 8.dp, top = 16.dp, bottom = 16.dp, end = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    addVaultLibraryPane()
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                addVaultControlPane()
+                addVaultLibraryPane()
             }
         }
     }

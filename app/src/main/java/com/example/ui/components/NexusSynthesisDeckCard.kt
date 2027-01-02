@@ -437,7 +437,8 @@ fun NexusSynthesisDeckCard(
             proposal = bundle.overseerTuneProposal,
             onObserveNow = bundle.onSampleOverseerTune,
             onApplyTune = bundle.onApplyOverseerTune,
-            onRevertTune = bundle.onRevertOverseerTune
+            onRevertTune = bundle.onRevertOverseerTune,
+            onToggleAutoSample = bundle.onToggleOverseerAutoSample
         )
     }
 

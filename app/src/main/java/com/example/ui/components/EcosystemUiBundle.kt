@@ -198,5 +198,12 @@ data class EcosystemUiBundle(
     val overseerTuneProposal: com.example.engine.OverseerTuneProposal? = null,
     val onSampleOverseerTune: () -> Unit = {},
     val onApplyOverseerTune: () -> Unit = {},
-    val onRevertOverseerTune: () -> Unit = {}
+    val onRevertOverseerTune: () -> Unit = {},
+    val onToggleOverseerAutoSample: (Boolean) -> Unit = {},
+    // Freewifi Auto-Hone, Auto-Connect & Auto-Setup
+    val freeWifiAutoHone: com.example.engine.FreeWifiAutoHoneState = com.example.engine.FreeWifiAutoHoneState(),
+    val onToggleFreeWifiAutoHone: (Boolean) -> Unit = {},
+    val onToggleFreeWifiAutoConnect: (Boolean) -> Unit = {},
+    val onFreeWifiHoneNow: () -> Unit = {},
+    val onAutoSetupFreeWifi: () -> Unit = {}
 )

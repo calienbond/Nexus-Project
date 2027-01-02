@@ -109,6 +109,11 @@ fun PeerRingMeshPane(
     onClearStoreForward: () -> Unit = {},
     onExportWireGuard: () -> Unit = {},
     onExportYggdrasil: () -> Unit = {},
+    freeWifiAutoHone: com.example.engine.FreeWifiAutoHoneState = com.example.engine.FreeWifiAutoHoneState(),
+    onToggleAutoHone: (Boolean) -> Unit = {},
+    onToggleAutoConnect: (Boolean) -> Unit = {},
+    onHoneNow: () -> Unit = {},
+    onAutoSetupFreeWifi: () -> Unit = {},
     rtcState: com.example.engine.MeshRtcCallState = com.example.engine.MeshRtcCallState(),
     localVideoTrack: org.webrtc.VideoTrack? = null,
     remoteVideoTrack: org.webrtc.VideoTrack? = null,
@@ -362,7 +367,12 @@ fun PeerRingMeshPane(
                 onClearStoreForward = onClearStoreForward,
                 onExportWireGuard = onExportWireGuard,
                 onExportYggdrasil = onExportYggdrasil,
-                onNotify = onNotify
+                onNotify = onNotify,
+                freeWifiAutoHone = freeWifiAutoHone,
+                onToggleAutoHone = onToggleAutoHone,
+                onToggleAutoConnect = onToggleAutoConnect,
+                onHoneNow = onHoneNow,
+                onAutoSetupFreeWifi = onAutoSetupFreeWifi
             )
         }
 

@@ -162,7 +162,7 @@ fun NexusCommandTerminalSheet(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf("help", "status", "gene list", "paid-audit", "ls", "ui show", "ui json", "mesh", "calien", "fork-compare", "clear").forEach { quick ->
+                listOf("help", "status", "phone ls", "gguf list", "overseer status", "wifi hone", "wifi setup", "autotune show", "meshfiles list", "meshfiles shards", "share status", "gene list", "paid-audit", "ls", "ui show", "ui json", "mesh", "calien", "fork-compare", "clear").forEach { quick ->
                     FilterChip(
                         selected = false,
                         onClick = { submitCommand(quick) },

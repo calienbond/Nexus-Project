@@ -407,6 +407,7 @@ fun OverseerAutoTuneCard(
     onObserveNow: () -> Unit,
     onApplyTune: () -> Unit,
     onRevertTune: () -> Unit,
+    onToggleAutoSample: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accents = LocalRoleAccents.current
@@ -442,6 +443,30 @@ fun OverseerAutoTuneCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Auto-sample telemetry (${profile.autoSampleIntervalSec}s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Updates proposal locally — never silently applies",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = profile.autoSampleEnabled,
+                    onCheckedChange = onToggleAutoSample,
+                    modifier = Modifier.testTag("overseer_auto_sample_switch")
+                )
+            }
 
             proposal?.let { p ->
                 Surface(

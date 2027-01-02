@@ -391,6 +391,7 @@ private fun collectEcosystemUiBundle(
     val portal47880Running by viewModel.portal47880Running.collectAsStateWithLifecycle()
     val calienMatrixState by viewModel.calienMatrix.collectAsStateWithLifecycle()
     val gradienceState by viewModel.gradienceState.collectAsStateWithLifecycle()
+    val freeWifiAutoHone by viewModel.freeWifiAutoHone.collectAsStateWithLifecycle()
     return buildEcosystemUiBundle(
         viewModel = viewModel,
         watchdogState = watchdogState,
@@ -424,6 +425,7 @@ private fun collectEcosystemUiBundle(
         geneExchangeState = geneExchangeState,
         uiManifest = uiManifest,
         overseerTuneProfile = overseerTuneProfile,
+        freeWifiAutoHone = freeWifiAutoHone,
         onSetShowCommandDeck = onSetShowCommandDeck,
         onNavigateRoute = onNavigateRoute
     )
@@ -462,6 +464,7 @@ private fun buildEcosystemUiBundle(
     geneExchangeState: com.example.engine.GeneExchangeState,
     uiManifest: com.example.engine.UiManifest,
     overseerTuneProfile: com.example.engine.OverseerTuneProfile,
+    freeWifiAutoHone: com.example.engine.FreeWifiAutoHoneState,
     onSetShowCommandDeck: (Boolean) -> Unit,
     onNavigateRoute: (String) -> Unit
 ): EcosystemUiBundle = EcosystemUiBundle(
@@ -652,5 +655,14 @@ private fun buildEcosystemUiBundle(
     overseerTuneProposal = viewModel.currentOverseerProposal(),
     onSampleOverseerTune = viewModel::sampleOverseerTune,
     onApplyOverseerTune = viewModel::applyOverseerTune,
-    onRevertOverseerTune = viewModel::revertOverseerTune
+    onRevertOverseerTune = viewModel::revertOverseerTune,
+    onToggleOverseerAutoSample = viewModel::toggleOverseerAutoSample,
+    freeWifiAutoHone = freeWifiAutoHone,
+    onToggleFreeWifiAutoHone = viewModel::setFreeWifiAutoHone,
+    onToggleFreeWifiAutoConnect = viewModel::setFreeWifiAutoConnect,
+    onFreeWifiHoneNow = { viewModel.runFreeWifiAutoHoneNow() },
+    onAutoSetupFreeWifi = {
+        val checklist = viewModel.setupFreeWifiBroadcast()
+        viewModel.notifyMessage(checklist.lineSequence().firstOrNull() ?: "Freewifi Auto-Setup started")
+    }
 )

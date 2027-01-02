@@ -1,7 +1,11 @@
 import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
 
@@ -15,6 +19,10 @@ plugins {
 abstract class BundleSelfSourceTask : DefaultTask() {
   @get:Internal
   abstract val repoRootDir: DirectoryProperty
+
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val sourceInputs: ConfigurableFileCollection
 
   @get:OutputDirectory
   abstract val outputAssetsDir: DirectoryProperty
@@ -78,8 +86,8 @@ android {
     applicationId = "com.aistudio.localforge.qxmvpk"
     minSdk = 26
     targetSdk = 37
-    versionCode = 18
-    versionName = "18.0"
+    versionCode = 19
+    versionName = "19.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -108,6 +116,11 @@ android {
       isCrunchPngs = false
       isMinifyEnabled = enableR8
       isShrinkResources = enableR8
+      ndk {
+        // Keep ARM ABIs in release AAB to drop ~150MB of x86/x86_64 native libs
+        // (debug builds retain all ABIs for x86_64 emulator previews).
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
@@ -137,9 +150,29 @@ android {
 androidComponents {
   onVariants { variant ->
     val capName = variant.name.replaceFirstChar { it.uppercase() }
+    val rootDir = rootProject.layout.projectDirectory
     val bundleTask = tasks.register<BundleSelfSourceTask>("bundleSelfSource$capName") {
-      repoRootDir.set(rootProject.layout.projectDirectory)
-      outputs.upToDateWhen { false }
+      repoRootDir.set(rootDir)
+      sourceInputs.from(
+        listOf(
+          "ARCHITECTURE_MAP.md",
+          "settings.gradle.kts",
+          "build.gradle.kts",
+          "gradle/libs.versions.toml",
+          "gradle/wrapper/gradle-wrapper.properties",
+          ".github/workflows/build-apk.yml",
+          "app/build.gradle.kts",
+          "app/proguard-rules.pro",
+          "app/src/main/AndroidManifest.xml"
+        ).map { rootDir.file(it) }
+      )
+      sourceInputs.from(
+        listOf(
+          "app/src/main/java/com/example",
+          "app/src/main/res/values",
+          "app/src/main/res/xml"
+        ).map { rootDir.dir(it) }
+      )
     }
     variant.sources.assets?.addGeneratedSourceDirectory(
       bundleTask,

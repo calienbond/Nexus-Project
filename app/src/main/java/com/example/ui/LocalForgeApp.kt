@@ -180,6 +180,10 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
     val lastUniversalPlan by viewModel.lastUniversalPlan.collectAsStateWithLifecycle()
     val lastLoadedRungLabel by viewModel.lastLoadedRungLabel.collectAsStateWithLifecycle()
     val fileMeshState by viewModel.fileMeshState.collectAsStateWithLifecycle()
+    val benchmarkState by viewModel.benchmarkState.collectAsStateWithLifecycle()
+    val shardSets by viewModel.shardSets.collectAsStateWithLifecycle()
+    val wifiApkUrl by viewModel.wifiApkUrl.collectAsStateWithLifecycle()
+    val portal47880Running by viewModel.portal47880Running.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
@@ -632,8 +636,19 @@ fun LocalForgeApp(viewModel: LocalForgeViewModel) {
                                 universalAutoTunePlan = lastUniversalPlan,
                                 lastLoadedRungLabel = lastLoadedRungLabel,
                                 fileMeshState = fileMeshState,
+                                benchmarkState = benchmarkState,
+                                shardSets = shardSets,
+                                wifiApkUrl = wifiApkUrl,
+                                portalRunning = portal47880Running,
                                 onImportAnyMeshUris = viewModel::importAnyMeshUris,
                                 onAutoTuneAllModels = viewModel::autoTuneAllModels,
+                                onRunBenchmark = { viewModel.runModelBenchmark() },
+                                onToggleAutoSync7s = viewModel::toggleFileMeshAutoSync7s,
+                                onSyncFileMeshNow = viewModel::syncFileMeshNow,
+                                onPullRemoteMeshFile = viewModel::pullRemoteMeshFile,
+                                onMergeShardSet = viewModel::mergeShardSet,
+                                onTogglePortal47880 = viewModel::togglePortal47880,
+                                onCopyWifiUrl = { viewModel.notifyMessage("Copied Wi-Fi APK download link") },
                                 onFeedMeshFileToChat = { entry ->
                                     navigateTopLevel(ROUTE_ROUTER_CHAT)
                                     viewModel.feedStagedMeshFileToChat(entry)
